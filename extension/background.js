@@ -432,7 +432,7 @@ function describePointExpr(x, y) {
   })()`;
 }
 
-async function debuggerClickAt(tabId, x, y, confirm) {
+async function debuggerClickAt(tabId, x, y, confirm, holdMs = 0) {
   return withDebugger(tabId, async (send) => {
     const { result: dpr } = await send('Runtime.evaluate', { expression: 'window.devicePixelRatio', returnByValue: true });
     // Screenshots are in device pixels; input events use CSS pixels.
@@ -449,8 +449,10 @@ async function debuggerClickAt(tabId, x, y, confirm) {
     const ev = { x: cx, y: cy, button: 'left', clickCount: 1 };
     await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cx, y: cy });
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...ev });
+    // Press-and-hold buttons ("Hold to confirm") need the button kept down for a while.
+    if (holdMs > 0) await sleep(holdMs);
     await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...ev });
-    return `clicked ${label} at (${x}, ${y})`;
+    return `${holdMs > 0 ? `held ${holdMs} ms on` : 'clicked'} ${label} at (${x}, ${y})`;
   });
 }
 
@@ -595,7 +597,8 @@ async function run(method, p) {
       if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) throw new Error('x and y must be numbers (screenshot pixels).');
       const tab = await getTab(p.tabId);
       await assertNoCaptcha(tab.id);
-      const r = await debuggerClickAt(tab.id, p.x, p.y, p.confirm);
+      const holdMs = Math.max(0, Math.min(10000, Number(p.hold_ms) || 0));
+      const r = await debuggerClickAt(tab.id, p.x, p.y, p.confirm, holdMs);
       await sleep(600);
       return r;
     }

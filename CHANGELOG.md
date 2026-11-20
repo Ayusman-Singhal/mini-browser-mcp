@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.8
+
+- `click_at` takes `hold_ms` (0-10000) to keep the mouse button down, for press-and-hold buttons such as
+  "Hold to confirm". The submit guard still applies.
+
 ## 0.5.7
 
 - New tool `press_keys`: types text and presses keys (Enter, Tab, Escape, arrows, `ctrl+a`, ...) in the
