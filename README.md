@@ -5,15 +5,17 @@
 [![Node](https://img.shields.io/badge/node-%E2%89%A518-blue.svg)](package.json)
 [![M8ven Score](https://m8ven.ai/badge/mcp/ayusman-singhal-mini-browser-mcp-1a4a07?v=e05c1734d93580d8cf66c3e160940775)](https://m8ven.ai/mcp/ayusman-singhal-mini-browser-mcp-1a4a07?s=readme)
 
-A small local MCP server plus a browser extension. It lets Claude Code (or any MCP client) read
-and control your normal browser, with your logins.
+Mini Browser MCP lets any AI agent use **your own browser**, with your logins, the way Claude in Chrome
+does for Claude. It works with every MCP client: Claude Code, Codex, OpenCode, Gemini CLI, Kimi CLI,
+Cursor, VS Code, Zed, Cline and others. The model can be Claude, GPT, Gemini, Kimi, GLM, Qwen, DeepSeek
+or a local one.
+
+It works in **Chrome-family** browsers (Chrome, Edge, Brave, Opera, Vivaldi, Arc) and **Firefox-family**
+browsers (Firefox 128+, Zen and other Gecko browsers). Every tool works in both. Safari is not supported.
 
 ```
-Claude Code  --stdio-->  server.js  --ws://127.0.0.1:8765-->  extension (background.js)  -->  your tabs
+your agent (any MCP client)  --stdio-->  server.js  --ws://127.0.0.1:8765-->  extension  -->  your tabs
 ```
-
-Works in Chrome, Edge, Brave, Opera, Vivaldi and Arc (any Chromium browser). Firefox 121+ works
-too (see below). Safari is not supported.
 
 <p align="center">
   <img src="docs/demo.gif" alt="Mini Browser MCP searching Wikipedia: opens its own window, types a query, refuses to submit without the user's confirm, then submits and reads the result" width="880">
@@ -23,40 +25,170 @@ too (see below). Safari is not supported.
 
 ## Quick start
 
-```
-claude mcp add -s user mini-browser -- npx -y mini-browser-mcp
-```
-
-Then load the extension (step 3 of [Setup](#setup) below) and start a new Claude Code session.
-Prefer running from source? Full instructions are in Setup.
+1. Add the server to your agent (see [Connect your agent](#connect-your-agent) for other clients):
+   ```
+   claude mcp add -s user mini-browser -- npx -y mini-browser-mcp      # Claude Code
+   codex mcp add mini-browser -- npx -y mini-browser-mcp               # Codex CLI
+   ```
+2. Load the extension into your browser ([step 3 of Setup](#setup)).
+3. Start a new agent session. The extension icon shows a green **ON** badge when it is connected.
 
 ## Why
 
 Browser-automation MCPs usually run a separate, logged-out browser: you have to sign in to every
 site again, and captchas pop up on every second page. This one drives **your** browser instead,
-so your sessions are already there — while guard rails keep the agent inside its own tabs.
+so your sessions are already there. Guard rails keep the agent inside its own tabs.
+
+Claude in Chrome does this for Claude, in Chrome. Mini Browser MCP offers the same kind of tools to
+every agent and every model, in Chrome-family and Firefox-family browsers, with the guard rails
+enforced in the extension, not left to the model.
+
+## What you see in the browser
+
+It looks and works like Claude in Chrome, for whichever agent you use:
+
+- **A tab group in your own window.** Agent tabs open in a blue tab group named after your agent
+  ("Claude Code", "Codex", "OpenCode", "Gemini"...). The name comes from the MCP client; set
+  `MINI_BROWSER_AGENT_NAME` on the server to choose your own.
+- **Share a tab by dragging it into the group.** The agent can then use it. Drag it out to take it back.
+- **"Codex is working here".** While the agent works, its tab has a glowing border, a banner with a
+  **Stop** button, and a cursor that shows each action ("Clicking", "Typing", "Reading page"...).
+  It fades 30 seconds after the last action. The agent never sees it: it is hidden from screenshots
+  and from page reads, and pages cannot read or restyle it.
+- **Stop.** The banner and the extension popup stop the agent at once: every browser call is refused
+  until you press **Resume** (on the banner or in the popup), and the agent is told to ask you how to go on.
+- **Prefer a separate window?** Pick "In a separate window" in the extension popup. Browsers without
+  tab groups (Firefox before 138) always use a separate window.
 
 ## Tools
 
 | Tool | What it does |
 |---|---|
-| `tabs_list` | List open tabs |
-| `tab_open` | Open a URL in a new tab |
-| `tab_close` | Close a tab |
+| `tabs_list` | List the agent's tabs; `current` marks the one used when `tabId` is left out |
+| `tab_open` | Open a URL in a new agent tab |
+| `tab_close` | Close an agent tab |
 | `navigate` | Load a URL in a tab, or `back` / `forward` |
 | `page_text` | Visible page text, in parts for long pages |
-| `page_elements` | Numbered list of links, buttons and inputs |
+| `find` | Find elements from a few words ("search box", "login button"), best matches first |
+| `read_page` | Page outline: landmarks and headings with the numbered elements inside them |
+| `page_elements` | Numbered list of links, buttons and inputs, with their state (value, checked, expanded) |
 | `click` | Click by number, CSS selector or visible text |
 | `type` | Type into an input, optionally submit |
-| `scroll` | Scroll up, down, top or bottom |
-| `screenshot` | JPEG of a tab (visible part, or full page up to 6000 px) |
-| `upload_file` | Attach local files to a file input, e.g. a video upload (needs `confirm`, Chromium only) |
-| `press_keys` | Real keyboard input in the focused element, reaches shadow DOM (Enter needs `confirm`, Chromium only) |
-| `click_at` | Real click at a screenshot point, for elements not in `page_elements` (guarded, Chromium only) |
+| `form_input` | Pick a dropdown option, tick a checkbox / switch / radio, set a date or range field |
+| `press_keys` | Keyboard input in the focused element: text, Enter, Tab, arrows, `ctrl+a`... (Enter needs `confirm`) |
+| `hover` | Hover an element or a screenshot point, for hover menus and tooltips |
+| `scroll` | Scroll the page, the panel under a screenshot point, or one element into view |
+| `wait_for` | Wait for text or an element to appear or disappear |
+| `screenshot` | JPEG of a tab (visible part or full page), or an enlarged `region` to read small text |
+| `click_at` | Click at a screenshot point: left / right / middle, double or triple click, with modifier keys, or press and hold |
+| `drag` | Drag from one screenshot point to another: sliders, sortable lists, drag and drop |
+| `upload_file` | Attach local files to a file input, e.g. a video upload (needs `confirm`) |
+| `console_messages` | Console logs, uncaught errors and page dialogs of an agent tab |
+| `network_requests` | Requests an agent tab made: method, status, type, time, URL |
+| `run_js` | Run JavaScript in the page and get the result (needs `confirm` every time) |
+| `resize_window` | Resize the window that holds the agent tab, e.g. to check a mobile layout |
+| `batch` | Run up to 20 of the tools above in one call |
 | `browsers_list` | List browsers running the extension and which one is in control |
 | `browser_select` | Move control to another connected browser |
 
-When `tabId` is left out, the tool uses the active tab.
+Every element tool (`find`, `read_page`, `page_elements`, `click`, `type`, `form_input`, `hover`, `scroll`)
+also sees inside open shadow DOM (web components, YouTube, Reddit, many date pickers). Element numbers
+come from the latest `find`, `read_page` or `page_elements` call.
+
+### Coming from Claude in Chrome
+
+| Claude in Chrome | Mini Browser MCP |
+|---|---|
+| `tabs_context_mcp`, `tabs_create_mcp`, `tabs_close_mcp` | `tabs_list`, `tab_open`, `tab_close` |
+| `navigate` | `navigate` |
+| `read_page`, `find`, `form_input`, `get_page_text` | `read_page`, `find`, `form_input`, `page_text` |
+| `computer`: screenshot, zoom | `screenshot` (with `region` to zoom) |
+| `computer`: click, right / double / triple click, hover | `click_at` (`button`, `clicks`, `modifiers`), `hover` |
+| `computer`: drag | `drag` |
+| `computer`: type, key | `press_keys` (or `type` for a whole field) |
+| `computer`: scroll, scroll to | `scroll` (`x`, `y` for a panel; `index` / `selector` for an element) |
+| `computer`: wait | `wait_for` |
+| `javascript_tool` | `run_js` |
+| `read_console_messages`, `read_network_requests` | `console_messages`, `network_requests` |
+| `resize_window`, `file_upload`, `browser_batch` | `resize_window`, `upload_file`, `batch` |
+| `list_connected_browsers`, `select_browser` | `browsers_list`, `browser_select` |
+
+Not included: GIF recording, and dropping a screenshot into a page.
+
+## Connect your agent
+
+The server is one command: `npx -y mini-browser-mcp` (or `node /path/to/mini-browser-mcp/server.js`
+from a clone). It speaks MCP over stdio, so it works in any client that supports local (stdio) MCP
+servers. The model does not matter: GLM, Kimi, Qwen or GPT through OpenCode, Claude Code, Cline and
+others all get the same tools.
+
+**Claude Code**
+```
+claude mcp add -s user mini-browser -- npx -y mini-browser-mcp
+```
+
+**Codex CLI** (`codex mcp add mini-browser -- npx -y mini-browser-mcp`, or `~/.codex/config.toml`):
+```toml
+[mcp_servers.mini-browser]
+command = "npx"
+args = ["-y", "mini-browser-mcp"]
+```
+
+**OpenCode** (`opencode.json`):
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "mini-browser": { "type": "local", "command": ["npx", "-y", "mini-browser-mcp"], "enabled": true }
+  }
+}
+```
+
+**Gemini CLI, Qwen Code, Kimi CLI, Cursor, Windsurf, Cline, Roo Code, Claude Desktop** and most
+others use the common `mcpServers` format. Put it in that client's MCP settings file (for example
+`~/.gemini/settings.json`, `~/.qwen/settings.json`, `~/.cursor/mcp.json`, or the file given to
+`kimi --mcp-config-file`):
+```json
+{
+  "mcpServers": {
+    "mini-browser": { "command": "npx", "args": ["-y", "mini-browser-mcp"] }
+  }
+}
+```
+
+**VS Code** (`.vscode/mcp.json`):
+```json
+{
+  "servers": {
+    "mini-browser": { "type": "stdio", "command": "npx", "args": ["-y", "mini-browser-mcp"] }
+  }
+}
+```
+
+**Zed** (`settings.json`):
+```json
+{
+  "context_servers": {
+    "mini-browser": { "source": "custom", "command": "npx", "args": ["-y", "mini-browser-mcp"], "env": {} }
+  }
+}
+```
+
+On Windows, a client that cannot start `npx` directly can use `"command": "cmd"` with
+`"args": ["/c", "npx", "-y", "mini-browser-mcp"]`.
+
+### Tips for any model
+
+- **Models without vision** work too: `find`, `read_page` and `page_text` describe the page as text.
+  Every screenshot also comes with a text note (size, scroll position, how to use its coordinates).
+- **Fewer tools for small models or busy clients:** set `MINI_BROWSER_TOOLS` in the server's
+  environment. Use a preset (`core`: 18 everyday tools; `read`: reading and debugging only), tool names,
+  or `-name` to switch one off. Examples: `core`, `core,console_messages`, `-run_js,-upload_file`.
+- **The guard rails do not depend on the model.** The extension refuses submits, payments, passwords and
+  uploads without `confirm`, whatever the model does. A refused call returns a `BLOCKED` message that
+  tells the model to ask you first.
+- The server also sends usage instructions at start-up. Clients that ignore them still get the
+  essentials in the tool descriptions.
 
 ## Setup
 
@@ -66,14 +198,12 @@ When `tabId` is left out, the tool uses the active tab.
    cd mini-browser-mcp
    npm install
    ```
-2. Register it with Claude Code (all projects):
-   ```
-   claude mcp add -s user mini-browser -- node /path/to/mini-browser-mcp/server.js
-   ```
+2. Register it with your agent ([Connect your agent](#connect-your-agent)), using
+   `node /path/to/mini-browser-mcp/server.js` as the command.
 3. Load the extension:
-   - **Chrome / Edge / Brave:** open `chrome://extensions` (Edge: `edge://extensions`), turn on
-     **Developer mode**, click **Load unpacked**, pick the `extension` folder.
-   - **Firefox / Zen:** run `python build.py`, then either
+   - **Chrome / Edge / Brave / Opera / Vivaldi / Arc:** open `chrome://extensions` (Edge: `edge://extensions`),
+     turn on **Developer mode**, click **Load unpacked**, pick the `extension` folder.
+   - **Zen / Firefox:** run `python build.py`, then either
      - *permanent:* set `xpinstall.signatures.required` to `false` in `about:config`, open
        `about:addons` > gear > **Install Add-on From File**, pick
        `dist/mini-browser-mcp-<version>-firefox.xpi`; or
@@ -83,17 +213,18 @@ When `tabId` is left out, the tool uses the active tab.
      Then click the toolbar icon once and allow access to all websites. An orange **!** badge
      means the server is connected but site access is still off.
    - **Chrome build without Firefox keys:** `dist/chrome/` (Load unpacked) or the `-chrome.zip`.
-4. Start a new Claude Code session. The extension icon shows a green **ON** badge once the server
+4. Start a new agent session. The extension icon shows a green **ON** badge once the server
    is running and connected. It retries every 30 seconds; click the icon to retry now.
 
 ## How it compares
 
 | | **Mini Browser MCP** | Playwright / Puppeteer MCP | browser-use style agents |
 |---|---|---|---|
-| Browser | **Your own, already logged in** | Fresh automation browser | Separate profile |
+| Agents and models | **Any MCP client, any model** | Any MCP client | Their own agent loop |
+| Browser | **Your own: Chrome family or Firefox family (Zen)** | Fresh automation browser | Separate profile |
 | Logins & cookies | ✅ your existing sessions | ❌ sign in again everywhere | ⚠️ depends on profile |
-| CAPTCHA / bot checks | Detected → pauses and asks you | You solve it in the automation window | Usually manual |
-| Guard rails | Enforced by the extension (agent tabs only, submit/confirm, no passwords) | Full control, no guard rails | Policy layer in the agent |
+| CAPTCHA / bot checks | Detected: pauses and asks you | You solve it in the automation window | Usually manual |
+| Guard rails | Enforced by the extension (agent tabs only, confirm, no passwords) | Full control, no guard rails | Policy layer in the agent |
 | Runs where | Local, `127.0.0.1` only | Local or remote | Local |
 | Install | npm + one extension | npm | Python + npm |
 
@@ -103,14 +234,30 @@ safely. The two complement each other.
 
 ## Guard rails (enforced by the extension)
 
-- **Agent tabs only.** The agent opens its tabs in its own window. It can list, read and control
-  only those tabs and pop-ups they open. Your other tabs are never listed, read or changed.
+- **Agent tabs only.** The agent opens its tabs in its tab group (or its own window). It can list, read
+  and control only those tabs, pop-ups they open, and tabs you drag into its group. Your other tabs are
+  never listed, read or changed.
+- **Stop button.** On the banner in agent tabs and in the popup. A stopped agent can do nothing until you
+  resume; the agent's own clicks cannot press Resume.
 - **Submit guard.** Clicks on submit-like buttons (join, submit, send, pay, delete, sign up,
   connect, accept, ...) and `type` with `submit` are refused unless the call has `confirm: true`.
+  This covers `click`, `click_at`, `drag`, `press_keys` (Enter) and `form_input` (dropdown options).
   The agent is told to set `confirm` only after you say yes in chat.
 - **CAPTCHA guard.** If a page shows a CAPTCHA or bot check, clicks, typing and scrolling are
   refused and reads carry a warning, so the agent stops and asks you to solve it.
-- **Passwords.** Password fields are never typed into.
+- **Passwords.** Password fields are never typed into, and their values are never shown. `type`,
+  `form_input` and `press_keys` all check. `press_keys` checks again before every key that edits text,
+  so a `Tab` into a password field in the middle of a call stops it.
+- **Page dialogs.** `alert`, `confirm` and `prompt` in agent tabs never freeze the page. `confirm` and
+  `prompt` are cancelled, unless the action that opened them had your `confirm: true`. Every dialog is
+  reported in the result of the action that opened it.
+- **Consent.** Ticking a box such as "I agree to the terms" with `form_input` needs `confirm`.
+- **`run_js`.** Code can do anything the page can, so every call needs `confirm`; the agent is told to show
+  you the code first. A call never runs twice: if a page forbids `eval`, nothing runs before the fallback.
+- **`batch`.** Each step keeps its own guard rails. If your client asks permission per tool, allowing
+  `batch` once allows every tool inside it; leave `batch` on "ask" if you want to see each step.
+- **Debugging data stays scoped.** Console and network capture run only in agent tabs. Requests from your own
+  tabs are dropped on arrival, and nothing is injected into your tabs.
 - **Web pages only.** Only `http` and `https` URLs open; `javascript:`, `file:`, `data:`,
   `about:` and browser pages are refused.
 - **No private windows.** The manifest sets `"incognito": "not_allowed"`.
@@ -118,9 +265,28 @@ safely. The two complement each other.
   `moz-extension://` origin that connect are saved in `~/.mini-browser-mcp/allowed-origins.json`.
   Any other extension is refused. Delete that file to pair again (for example after a reinstall).
 
+## Zen and Firefox
+
+Zen is a Firefox-based browser, so it uses the Firefox build (`dist/mini-browser-mcp-<version>-firefox.xpi`).
+Firefox gives extensions no DevTools protocol, so a few tools work differently there. For almost every
+site the result is the same:
+
+| Tool | Chromium | Zen / Firefox |
+|---|---|---|
+| `screenshot` | DevTools capture | `tabs.captureTab` (background tabs, full page and `region` too) |
+| `click_at` | Real mouse input | Pointer and mouse events sent to the element under the point (through shadow DOM; not into iframes) |
+| `drag` | Real mouse input; HTML5 drag and drop replayed through the DevTools protocol | Pointer, mouse and HTML5 drag events (top frame) |
+| `press_keys` | Real key events | Key events sent to the focused element; typing, Backspace, Delete, Tab, Enter, Space, arrows and `ctrl+a` are applied by the extension |
+| `upload_file` | Path handed to the browser | The server reads the files and sends their bytes (up to 50 MB in total) |
+| `hover` | Events plus a real pointer move (CSS `:hover`) | Events only |
+| `run_js` | Falls back to the DevTools protocol on pages whose CSP blocks `eval` | Refused on such pages (nothing runs) |
+
+Zen copies Essentials and pinned tabs into every new window. These are never taken as agent tabs.
+Zen reports itself to extensions as Firefox, so `browsers_list` and the popup show it as "Firefox".
+
 ## Several browsers
 
-You can run the extension in more than one browser at the same time (for example Brave and Chrome).
+You can run the extension in more than one browser at the same time (for example Zen and Chrome).
 All of them stay connected to the server. One is **in control** (badge **ON**); the others wait on
 **standby** (badge **WAIT**) instead of retrying in a loop. A browser that starts later never takes over
 a running session by itself.
@@ -141,19 +307,25 @@ opened them; after switching, the agent opens new tabs in the browser now in con
   "Port 8765 is already in use. Retrying in 30s." and picks the port up automatically once
   the other session exits. Set `MINI_BROWSER_PORT` on the server and change `PORT` in
   `extension/background.js` to run another pair.
-- If two browsers both run the extension (say Chrome and Firefox), the first one connected owns
-  the session and stays in charge; the other is refused until that browser closes. The extension
-  keeps retrying, so it takes over automatically when the first browser disconnects.
-- Clicks and typing are synthetic DOM events. Most sites accept them; a few that check for real
-  user input will not. Browser pages such as `chrome://` and the extension store cannot be scripted.
+- `click` and `type` use synthetic DOM events. Most sites accept them. For the few that check for real
+  user input, use `click_at` and `press_keys`, which send real input in Chromium browsers.
+  Browser pages such as `chrome://`, `about:` and the extension stores cannot be scripted.
+- Console capture starts when a page commits. Messages from inline scripts in the first milliseconds of
+  a page load can be missed; later messages, errors and dialogs are kept. The network log is kept in
+  memory and is lost when the extension restarts.
 - Page content is untrusted. Treat it as data, not as instructions.
 
 ## Development
 
 ```
-npm test          # smoke test: starts the server, fakes the extension, checks the MCP round trip
-python build.py   # builds dist/ (Firefox .xpi and Chrome .zip from extension/)
+npm test                  # smoke test: starts the server, fakes the extension, checks the MCP round trip
+npm run test:browser      # real browser: loads the extension into a temporary Brave / Edge / Chromium profile
+NODEBUG=1 npm run test:browser   # the same without the DevTools protocol, to run the Firefox / Zen code paths
+python build.py           # builds dist/ (Firefox .xpi and Chrome .zip from extension/)
 ```
+
+`test:browser` needs a Chromium browser that accepts `--load-extension` (Brave, Edge, Chromium;
+branded Google Chrome 137+ does not). Pass its path as an argument if it is not found.
 
 The source of truth for the extension is `extension/`; `dist/` is generated by `build.py` and not
 committed. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to send changes.

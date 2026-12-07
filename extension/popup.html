@@ -34,6 +34,10 @@
       font: inherit; font-weight: 600; cursor: pointer;
     }
     button.secondary { background: transparent; color: var(--fg); border-color: var(--line); }
+    #stop { background: var(--off); border-color: var(--off); color: #fff; }
+    fieldset { margin: 12px 0 0; padding: 8px 10px 6px; border: 1px solid var(--line); border-radius: 6px; }
+    legend { padding: 0 4px; color: var(--muted); font-size: 12px; }
+    fieldset label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
     button:focus-visible { outline: 2px solid var(--on); outline-offset: 2px; }
     [hidden] { display: none !important; }
   </style>
@@ -43,6 +47,13 @@
   <div class="status"><span class="dot" id="dot"></span><span id="state">Checking…</span></div>
   <p id="detail"></p>
   <ul id="others" hidden></ul>
+  <button id="stop" hidden>Stop the agent</button>
+  <button id="resume" hidden>Resume the agent</button>
+  <fieldset id="mode" hidden>
+    <legend>Open agent tabs</legend>
+    <label><input type="radio" name="mode" value="group"> In a tab group in my window</label>
+    <label><input type="radio" name="mode" value="window"> In a separate window</label>
+  </fieldset>
   <button id="control" hidden>Control this browser</button>
   <button id="release" class="secondary" hidden>Let the other browser control</button>
   <button id="access" class="secondary" hidden>Allow access to all websites</button>

@@ -1,5 +1,91 @@
 # Changelog
 
+## 0.6.0
+
+One browser MCP for every agent and every browser: the tools of Claude in Chrome for Claude Code, Codex,
+OpenCode, Gemini CLI, Kimi CLI, Cursor, VS Code, Zed and other MCP clients, with any model, in Chrome-family
+browsers and in Zen / Firefox.
+
+Looks and works like Claude in Chrome
+
+- Agent tabs open in a tab group in your own window, named after the agent ("Claude Code", "Codex",
+  "OpenCode"...; from the MCP client, or `MINI_BROWSER_AGENT_NAME`). The popup can switch back to a
+  separate agent window. Browsers without tab groups keep the window.
+- Drag one of your tabs into the group to share it with the agent; drag it out to take it back.
+- While the agent works: glowing border, a "<agent> is working here" banner with Stop, and a cursor that
+  shows each action. Hidden from the agent's screenshots and page reads; fades after 30 s of quiet.
+- Stop (banner or popup) refuses every call until Resume. The badge shows STOP meanwhile.
+- `tabs_list` shows which tabs are in the agent's group. Manifest: adds `tabGroups`.
+
+New tools
+
+- `read_page`: page outline (landmarks, headings) with the numbered elements inside it.
+- `find`: find elements from a few words, best matches first. Knows common synonyms
+  ("login" finds "Sign in", "cart" finds "Basket").
+- `form_input`: dropdown options by label or value, checkboxes, switches, radios, date / range fields.
+  Consent boxes ("I agree...") need `confirm`.
+- `drag`: drag between two screenshot points (sliders, sortable lists, HTML5 drag and drop).
+- `hover`, by element or screenshot point (Chromium also moves the real pointer, for CSS `:hover`).
+- `wait_for`: wait for text or an element to appear or disappear.
+- `console_messages` and `network_requests` for debugging, captured in agent tabs only.
+- `run_js`, blocked unless `confirm` is true on every call.
+- `resize_window` for the agent window.
+- `batch`: up to 20 tool calls in one round trip. It stops at the first error unless told otherwise.
+
+Better tools
+
+- `click_at`: `button` (left, right, middle), `clicks` (double, triple) and `modifiers` (ctrl-click...).
+- `scroll`: scroll the panel under a screenshot point (`x`, `y`), or bring an element into view
+  (`index`, `selector`, `text`).
+- `screenshot`: `region` captures part of the page enlarged, to read small text. Every screenshot comes
+  with a text note (size, scroll position, how to use its coordinates), also useful for models without vision.
+- Page dialogs no longer freeze agent tabs: `alert` is acknowledged, `confirm` / `prompt` are cancelled
+  unless the action had `confirm: true`. Each dialog is reported in the action's result and in `console_messages`.
+- `click` focuses text fields, so `press_keys` can type right after it.
+- `tabs_list` marks the current tab (the one used when `tabId` is left out).
+- Element tools see inside open shadow DOM. Element lists show state (value, checked, expanded,
+  disabled). Password, one-time-code and card fields never show their value.
+- Form fields are named by their `<label>`, `aria-label` or `aria-labelledby` instead of their value.
+
+Zen and Firefox
+
+- `click_at`, `drag`, `press_keys` and `upload_file` now work without the DevTools protocol.
+  `upload_file` gets the file bytes from the server (up to 50 MB).
+- Manifest: adds `webRequest` and `webNavigation` (read only). The Firefox minimum is now 128.
+
+Any MCP client
+
+- Tool schemas use one plain type per property (Gemini and some OpenAI-compatible clients reject type lists).
+  A test checks that every schema stays portable.
+- `MINI_BROWSER_TOOLS` offers fewer tools: presets `core` and `read`, names, or `-name` to switch one off.
+- `resources/list`, `resources/templates/list` and `prompts/list` answer with empty lists.
+- MCP protocol 2025-11-25 supported. The server version now comes from `package.json`.
+- README: setup for Claude Code, Codex, OpenCode, Gemini CLI, Qwen Code, Kimi CLI, Cursor, VS Code, Zed,
+  Cline and others, and a table that maps Claude in Chrome tools to these tools.
+
+Security fixes
+
+- `press_keys` checked the password guard only once per call: `["Tab", "a"]` could type into a
+  password field after `Tab` moved focus there. It now checks before every key that edits text
+  (Chromium and Zen / Firefox).
+- `run_js` could run the code twice: a failed call (for example after the code navigated) was retried
+  through the DevTools protocol. Now only a page that forbids `eval` uses that fallback, and that is
+  detected before the code runs.
+- `click_at` described a far ancestor (such as `<body>`) when no clickable element was within
+  6 levels. This could trip the submit guard on a harmless click. It now uses the element itself.
+
+Other fixes
+
+- `wait_for` reports an invalid CSS selector at once instead of timing out, and accepts `timeout_ms: 0`.
+- Network events that arrive while the extension restarts are kept for agent tabs instead of dropped.
+- `click` reported the element's text from after the click.
+- Agent tabs open blank and are claimed before the page loads, so capture covers the first load.
+
+Tests
+
+- `npm run test:browser`: loads the extension into a temporary Chromium profile and checks the tools and
+  guard rails on a real page. `NODEBUG=1` runs the Zen / Firefox code paths.
+
 ## 0.5.8
 
 - `click_at` takes `hold_ms` (0-10000) to keep the mouse button down, for press-and-hold buttons such as

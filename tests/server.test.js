@@ -48,10 +48,45 @@ const older = await rpc('initialize', { protocolVersion: '2025-03-26', capabilit
 check(older.result?.protocolVersion === '2025-03-26', 'older supported version echoed');
 
 const unknown = await rpc('initialize', { protocolVersion: '2099-01-01', capabilities: {}, clientInfo: { name: 't', version: '0' } });
-check(unknown.result?.protocolVersion === '2025-06-18', 'unsupported version falls back');
+check(unknown.result?.protocolVersion === '2025-11-25', 'unsupported version falls back to the newest');
+const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+check(init.result?.serverInfo?.version === pkgVersion, 'serverInfo.version comes from package.json');
+check(typeof init.result?.instructions === 'string' && /untrusted/.test(init.result.instructions), 'instructions sent');
+
+// Clients that ask for resources or prompts get empty lists, not an error.
+const res = await rpc('resources/list', {});
+const prompts = await rpc('prompts/list', {});
+const templates = await rpc('resources/templates/list', {});
+check(Array.isArray(res.result?.resources) && Array.isArray(prompts.result?.prompts) &&
+  Array.isArray(templates.result?.resourceTemplates), 'resources/list and prompts/list answer empty');
+const nope = await rpc('no/such', {});
+check(nope.error?.code === -32601, 'unknown method gets -32601');
 
 const list = await rpc('tools/list', {});
-check(list.result?.tools?.length === 15, `tools/list (${list.result?.tools?.length} tools)`);
+check(list.result?.tools?.length === 26, `tools/list (${list.result?.tools?.length} tools)`);
+
+// Schemas every MCP client accepts (Claude, Codex / OpenAI, Gemini, Kimi, GLM, OpenCode, Cursor...):
+// one plain type per property, items on every array, required names that exist, no $ref / oneOf.
+const schemaProblems = [];
+const PLAIN = new Set(['string', 'number', 'integer', 'boolean', 'object', 'array']);
+const walk = (where, sch) => {
+  if (!sch || typeof sch !== 'object') return schemaProblems.push(`${where}: no schema`);
+  if (!PLAIN.has(sch.type)) schemaProblems.push(`${where}: type ${JSON.stringify(sch.type)}`);
+  for (const bad of ['$ref', 'oneOf', 'anyOf', 'allOf', '$schema', 'additionalProperties']) {
+    if (bad in sch) schemaProblems.push(`${where}: uses ${bad}`);
+  }
+  if (sch.type === 'array') walk(`${where}[]`, sch.items);
+  if (sch.type === 'object' && sch.properties) {
+    for (const [k, v] of Object.entries(sch.properties)) walk(`${where}.${k}`, v);
+    for (const r of sch.required || []) if (!(r in sch.properties)) schemaProblems.push(`${where}: required ${r} not a property`);
+  }
+};
+for (const t of list.result?.tools || []) {
+  if (!/^[a-z][a-z0-9_]{0,63}$/.test(t.name)) schemaProblems.push(`${t.name}: name`);
+  if (!t.description || t.description.length > 1024) schemaProblems.push(`${t.name}: description length`);
+  walk(t.name, t.inputSchema);
+}
+check(schemaProblems.length === 0, `tool schemas are portable${schemaProblems.length ? ` (${schemaProblems.join('; ')})` : ''}`);
 
 // Every tool must declare all four hints as explicit booleans, plus a title.
 const HINTS = ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint'];
@@ -76,8 +111,10 @@ check(refused, 'web page origin refused');
 const TAB = { id: 1, active: true, title: 'Hi', url: 'https://x.test' };
 const fake = new WebSocket(`ws://127.0.0.1:${PORT}`, { origin: 'chrome-extension://abc' });
 await new Promise((r) => fake.on('open', r));
+const fakeCalls = [];
 fake.on('message', (d) => {
   const m = JSON.parse(d);
+  if (m.method) fakeCalls.push(m);
   const ok = (result) => fake.send(JSON.stringify({ id: m.id, result }));
   switch (m.method) {
     case 'tabs_list': return ok([TAB]);
@@ -92,8 +129,12 @@ fake.on('message', (d) => {
         : ok('clicked a "x"');
     case 'type': return ok('typed into input');
     case 'scroll': return ok('scrolled to 100');
-    case 'screenshot': return ok({ image: 'data:image/jpeg;base64,QUJD' });
+    case 'screenshot': return ok({ image: 'data:image/jpeg;base64,QUJD', note: 'Screenshot of tab 1: 100x50 px' });
     case 'upload_file': return ok('attached 1 file(s)');
+    case 'find': return ok('1 match for "search"\n[1] input search "Search"');
+    case 'read_page': return ok('3 elements\nnav "Main"\n  [1] a "Home"');
+    case 'run_js':
+      return m.params?.confirm === true ? ok('42') : fake.send(JSON.stringify({ id: m.id, error: 'BLOCKED: run_js needs confirm' }));
     default: return ok('ok');
   }
 });
@@ -135,6 +176,7 @@ check(unknownBrowser.result?.isError, 'browser_select refuses an unknown id');
 
 const shot = await rpc('tools/call', { name: 'screenshot', arguments: {} });
 check(shot.result?.content?.[0]?.type === 'image' && shot.result.content[0].data === 'QUJD', 'screenshot becomes image content');
+check(shot.result?.content?.[1]?.type === 'text' && /100x50/.test(shot.result.content[1].text), 'screenshot note follows as text');
 
 const click = await rpc('tools/call', { name: 'click', arguments: { index: 9 } });
 check(click.result?.isError && /No element/.test(click.result.content[0].text), 'extension error relayed');
@@ -154,9 +196,22 @@ const TOOL_ARGS = {
   page_elements: {},
   click: { index: 1 },
   type: { index: 1, text: 'hi' },
-  scroll: { direction: 'down' },
+  scroll: { direction: 'down', x: 300, y: 400 },
   screenshot: {},
   upload_file: { paths: [path.join(ROOT, 'package.json')], confirm: true },
+  press_keys: { keys: ['Tab'] },
+  click_at: { x: 10, y: 20, button: 'right', clicks: 2, modifiers: 'ctrl' },
+  drag: { from_x: 10, from_y: 20, to_x: 200, to_y: 20 },
+  read_page: {},
+  find: { query: 'search box' },
+  form_input: { index: 1, value: 'Blue' },
+  hover: { index: 1 },
+  wait_for: { text: 'Done' },
+  console_messages: {},
+  network_requests: {},
+  run_js: { code: '6 * 7', confirm: true },
+  resize_window: { width: 1280, height: 800 },
+  batch: { actions: [{ tool: 'page_text' }, { tool: 'screenshot' }] },
   browsers_list: {},
   browser_select: { id: firstId },
 };
@@ -165,10 +220,96 @@ for (const tool of list.result.tools) {
   const r = await rpc('tools/call', { name: tool.name, arguments: args });
   const content = r.result?.content?.[0];
   const wantImage = tool.name === 'screenshot';
+  if (!args) { check(false, `tool relay: ${tool.name} has no test arguments`); continue; }
   check(!r.result?.isError && content &&
     content.type === (wantImage ? 'image' : 'text'),
   `tool relay: ${tool.name}`);
 }
 
+// batch: runs steps in order and returns every result, images included.
+const batch = await rpc('tools/call', { name: 'batch', arguments: { actions: [
+  { tool: 'find', args: { query: 'search' } },
+  { tool: 'screenshot' },
+] } });
+const bc = batch.result?.content || [];
+check(!batch.result?.isError && /\[1\/2\] find/.test(bc[0]?.text) && /Search/.test(bc[1]?.text) &&
+  bc.some((c) => c.type === 'image'), 'batch runs steps in order');
+
+const stopped = await rpc('tools/call', { name: 'batch', arguments: { actions: [
+  { tool: 'run_js', args: { code: '1' } },
+  { tool: 'page_text' },
+] } });
+const st = (stopped.result?.content || []).map((c) => c.text).join('\n');
+check(stopped.result?.isError && /BLOCKED/.test(st) && /1 remaining step/.test(st) && !/Hello page/.test(st),
+  'batch stops at the first error');
+
+const kept = await rpc('tools/call', { name: 'batch', arguments: { stop_on_error: false, actions: [
+  { tool: 'nope' },
+  { tool: 'page_text' },
+] } });
+const kt = (kept.result?.content || []).map((c) => c.text).join('\n');
+check(kept.result?.isError && /Unknown tool: nope/.test(kt) && /Hello page/.test(kt), 'batch can continue past errors');
+
+const nested = await rpc('tools/call', { name: 'batch', arguments: { actions: [{ tool: 'batch', args: { actions: [] } }] } });
+check(nested.result?.isError, 'batch refuses nested batch');
+
+// Chromium extension: upload_file passes paths only, never file bytes.
+fakeCalls.length = 0;
+await rpc('tools/call', { name: 'upload_file', arguments: { paths: [path.join(ROOT, 'package.json')], confirm: true } });
+check(fakeCalls[0]?.params?.paths?.length === 1 && !fakeCalls[0].params.files, 'upload_file sends paths only to Chromium');
+
+// Firefox / Zen extension (no DevTools protocol): the server sends the file bytes inline.
+fake.send(JSON.stringify({ type: 'hello', name: 'Zen', caps: { debugger: false } }));
+await sleep(200);
+fakeCalls.length = 0;
+await rpc('tools/call', { name: 'upload_file', arguments: { paths: [path.join(ROOT, 'package.json')], confirm: true } });
+const sent = fakeCalls[0]?.params?.files?.[0];
+const want = fs.readFileSync(path.join(ROOT, 'package.json')).toString('base64');
+check(sent?.name === 'package.json' && sent.type === 'application/json' && sent.data === want,
+  'upload_file sends file bytes to Firefox / Zen');
+const zenListed = await rpc('tools/call', { name: 'browsers_list', arguments: {} });
+check(/Zen \(in control\)/.test(zenListed.result?.content?.[0]?.text), 'browser name from hello is shown');
+
+// The agent's name (from the MCP client) travels with every call, for the tab group and the banner.
+await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } });
+fakeCalls.length = 0;
+await rpc('tools/call', { name: 'page_text', arguments: {} });
+check(fakeCalls[0]?.agent === 'Claude Code', `agent name sent to the extension (${fakeCalls[0]?.agent})`);
+
+// New arguments reach the extension unchanged.
+fakeCalls.length = 0;
+await rpc('tools/call', { name: 'scroll', arguments: { index: 4 } });
+await rpc('tools/call', { name: 'screenshot', arguments: { region: [0, 0, 100, 50] } });
+check(fakeCalls[0]?.params?.index === 4 && fakeCalls[1]?.params?.region?.length === 4, 'scroll index and screenshot region relayed');
+
 fake.close();
 srv.stdin.end();
+
+// MINI_BROWSER_TOOLS: a preset plus extra names, minus switched-off tools.
+const PORT2 = PORT + 1;
+const srv2 = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+  cwd: ROOT,
+  env: { ...process.env, MINI_BROWSER_PORT: String(PORT2), MINI_BROWSER_PIN_FILE: PIN_FILE, MINI_BROWSER_TOOLS: 'core,console_messages,-run_js,-click_at' },
+  stdio: ['pipe', 'pipe', 'ignore'],
+});
+const answers = [];
+let buf2 = '';
+srv2.stdout.on('data', (d) => {
+  buf2 += d;
+  let i;
+  while ((i = buf2.indexOf('\n')) >= 0) { answers.push(JSON.parse(buf2.slice(0, i))); buf2 = buf2.slice(i + 1); }
+});
+const send2 = (n, method, params) => srv2.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n');
+await sleep(400);
+send2(1, 'tools/list', {});
+send2(2, 'tools/call', { name: 'run_js', arguments: { code: '1', confirm: true } });
+send2(3, 'tools/call', { name: 'batch', arguments: { actions: [{ tool: 'run_js', args: { code: '1', confirm: true } }] } });
+await sleep(400);
+const names = (answers.find((a) => a.id === 1)?.result?.tools || []).map((t) => t.name);
+check(names.includes('find') && names.includes('console_messages') && !names.includes('run_js') &&
+  !names.includes('click_at') && !names.includes('page_elements'), `MINI_BROWSER_TOOLS filters the list (${names.length} tools)`);
+const off = answers.find((a) => a.id === 2)?.result;
+check(off?.isError && /switched off/.test(off.content[0].text), 'a switched-off tool is refused');
+const offBatch = answers.find((a) => a.id === 3)?.result;
+check(offBatch?.isError && /switched off/.test(offBatch.content.map((c) => c.text).join(' ')), 'batch cannot reach a switched-off tool');
+srv2.stdin.end();
