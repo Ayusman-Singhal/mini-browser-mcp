@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0
+## 0.7.0
 
 One browser MCP for every agent and every browser: the tools of Claude in Chrome for Claude Code, Codex,
 OpenCode, Gemini CLI, Kimi CLI, Cursor, VS Code, Zed and other MCP clients, with any model, in Chrome-family

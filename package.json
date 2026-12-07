@@ -1,6 +1,6 @@
 {
   "name": "mini-browser-mcp",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Browser MCP for any agent and any model: control your own logged-in Chrome, Edge, Brave, Firefox or Zen through a companion extension, with guard rails.",
   "license": "MIT",
   "author": "Arhenniuss",
