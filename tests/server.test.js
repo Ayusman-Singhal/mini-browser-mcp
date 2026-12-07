@@ -14,7 +14,7 @@ const PIN_FILE = path.join(os.tmpdir(), `mbm-test-pins-${process.pid}.json`);
 fs.rmSync(PIN_FILE, { force: true });
 const srv = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
   cwd: ROOT,
-  env: { ...process.env, MINI_BROWSER_PORT: String(PORT), MINI_BROWSER_PIN_FILE: PIN_FILE, MINI_BROWSER_HANDOFF_IDLE_MS: '1500' },
+  env: { ...process.env, MINI_BROWSER_PORT: String(PORT), MINI_BROWSER_PIN_FILE: PIN_FILE, MINI_BROWSER_HANDOFF_IDLE_MS: '1500', MINI_BROWSER_PORT_COUNT: '1' },
   stdio: ['pipe', 'pipe', 'inherit'],
 });
 
@@ -63,7 +63,7 @@ const nope = await rpc('no/such', {});
 check(nope.error?.code === -32601, 'unknown method gets -32601');
 
 const list = await rpc('tools/list', {});
-check(list.result?.tools?.length === 26, `tools/list (${list.result?.tools?.length} tools)`);
+check(list.result?.tools?.length === 27, `tools/list (${list.result?.tools?.length} tools)`);
 
 // Schemas every MCP client accepts (Claude, Codex / OpenAI, Gemini, Kimi, GLM, OpenCode, Cursor...):
 // one plain type per property, items on every array, required names that exist, no $ref / oneOf.
@@ -133,6 +133,10 @@ fake.on('message', (d) => {
     case 'upload_file': return ok('attached 1 file(s)');
     case 'find': return ok('1 match for "search"\n[1] input search "Search"');
     case 'read_page': return ok('3 elements\nnav "Main"\n  [1] a "Home"');
+    case 'gif_record':
+      return m.params?.action === 'stop'
+        ? ok({ gif: Buffer.from('GIF89a-test').toString('base64'), frames: 2, width: 1, height: 1, seconds: 1.5 })
+        : ok('Recording.');
     case 'run_js':
       return m.params?.confirm === true ? ok('42') : fake.send(JSON.stringify({ id: m.id, error: 'BLOCKED: run_js needs confirm' }));
     default: return ok('ok');
@@ -211,6 +215,7 @@ const TOOL_ARGS = {
   network_requests: {},
   run_js: { code: '6 * 7', confirm: true },
   resize_window: { width: 1280, height: 800 },
+  gif_record: { action: 'start' },
   batch: { actions: [{ tool: 'page_text' }, { tool: 'screenshot' }] },
   browsers_list: {},
   browser_select: { id: firstId },
@@ -225,6 +230,15 @@ for (const tool of list.result.tools) {
     content.type === (wantImage ? 'image' : 'text'),
   `tool relay: ${tool.name}`);
 }
+
+// gif_record stop: the server saves the GIF the extension encoded, where the agent asked.
+const gifFile = path.join(os.tmpdir(), `mbm-test-${process.pid}.gif`);
+const gifBad = await rpc('tools/call', { name: 'gif_record', arguments: { action: 'stop', path: 'relative.gif' } });
+check(gifBad.result?.isError && /absolute/.test(gifBad.result.content[0].text), 'gif_record refuses a relative path');
+const gifSaved = await rpc('tools/call', { name: 'gif_record', arguments: { action: 'stop', path: gifFile } });
+check(!gifSaved.result?.isError && fs.existsSync(gifFile) && fs.readFileSync(gifFile, 'latin1') === 'GIF89a-test' &&
+  /2 frames/.test(gifSaved.result.content[0].text), `gif_record saves the GIF (${gifSaved.result?.content?.[0]?.text})`);
+fs.rmSync(gifFile, { force: true });
 
 // batch: runs steps in order and returns every result, images included.
 const batch = await rpc('tools/call', { name: 'batch', arguments: { actions: [
@@ -276,6 +290,57 @@ fakeCalls.length = 0;
 await rpc('tools/call', { name: 'page_text', arguments: {} });
 check(fakeCalls[0]?.agent === 'Claude Code', `agent name sent to the extension (${fakeCalls[0]?.agent})`);
 
+const sessionA = fakeCalls[0]?.session;
+check(typeof sessionA === 'string' && sessionA.length > 8, 'every call carries the session id');
+
+// Sessions side by side: a second server takes the next free port, and the extension (connected to both)
+// tells their calls apart by session id.
+{
+  const srvC = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+    cwd: ROOT,
+    env: { ...process.env, MINI_BROWSER_PORT: String(PORT), MINI_BROWSER_PIN_FILE: PIN_FILE },
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  const got = new Map();
+  let bufC = '';
+  srvC.stdout.on('data', (d) => {
+    bufC += d;
+    let i;
+    while ((i = bufC.indexOf('\n')) >= 0) {
+      const m = JSON.parse(bufC.slice(0, i));
+      bufC = bufC.slice(i + 1);
+      got.get(m.id)?.(m);
+    }
+  });
+  const rpcC = (n, method, params) => new Promise((res) => {
+    got.set(n, res);
+    srvC.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n');
+  });
+  await sleep(400);
+  await rpcC(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'codex-mcp-client', version: '0' } });
+  const states = [];
+  const callsC = [];
+  const fakeC = new WebSocket(`ws://127.0.0.1:${PORT + 1}`, { origin: 'chrome-extension://abc' });
+  fakeC.on('message', (d) => {
+    const m = JSON.parse(d);
+    if (m.type === 'state') states.push(m);
+    if (!m.method) return;
+    callsC.push(m);
+    fakeC.send(JSON.stringify({ id: m.id, result: 'page in session C' }));
+  });
+  await new Promise((r) => fakeC.on('open', r));
+  await sleep(200);
+  const rC = await rpcC(2, 'tools/call', { name: 'page_text', arguments: {} });
+  const rA = await rpc('tools/call', { name: 'page_text', arguments: {} });
+  check(!rC.result?.isError && /session C/.test(rC.result.content[0].text) && /Hello page/.test(rA.result?.content?.[0]?.text),
+    'a second session runs side by side on the next port');
+  check(states.at(-1)?.agent === 'Codex' && states.at(-1)?.session === callsC[0]?.session && callsC[0]?.session !== sessionA,
+    `the extension learns each session's id and agent name (${states.at(-1)?.agent})`);
+  fakeC.close();
+  srvC.stdin.end();
+  await sleep(300);
+}
+
 // New arguments reach the extension unchanged.
 fakeCalls.length = 0;
 await rpc('tools/call', { name: 'scroll', arguments: { index: 4 } });
@@ -286,7 +351,7 @@ check(fakeCalls[0]?.params?.index === 4 && fakeCalls[1]?.params?.region?.length 
 // instead of failing with "port in use".
 const srvB = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
   cwd: ROOT,
-  env: { ...process.env, MINI_BROWSER_PORT: String(PORT), MINI_BROWSER_PIN_FILE: PIN_FILE },
+  env: { ...process.env, MINI_BROWSER_PORT: String(PORT), MINI_BROWSER_PIN_FILE: PIN_FILE, MINI_BROWSER_PORT_COUNT: '1' },
   stdio: ['pipe', 'pipe', 'ignore'],
 });
 const waitingB = new Map();

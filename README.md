@@ -14,7 +14,7 @@ It works in **Chrome-family** browsers (Chrome, Edge, Brave, Opera, Vivaldi, Arc
 browsers (Firefox 128+, Zen and other Gecko browsers). Every tool works in both. Safari is not supported.
 
 ```
-your agent (any MCP client)  --stdio-->  server.js  --ws://127.0.0.1:8765-->  extension  -->  your tabs
+your agent (any MCP client)  --stdio-->  server.js  --ws://127.0.0.1:8765-8774-->  extension  -->  your tabs
 ```
 
 <p align="center">
@@ -47,16 +47,23 @@ enforced in the extension, not left to the model.
 
 It looks and works like Claude in Chrome, for whichever agent you use:
 
-- **A tab group in your own window.** Agent tabs open in a blue tab group named after your agent
-  ("Claude Code", "Codex", "OpenCode", "Gemini"...). The name comes from the MCP client; set
-  `MINI_BROWSER_AGENT_NAME` on the server to choose your own.
-- **Share a tab by dragging it into the group.** The agent can then use it. Drag it out to take it back.
+- **A tab group in your own window, one per agent.** Agent tabs open in a colored tab group named after
+  the agent ("Claude Code", "Codex", "OpenCode", "Gemini"...). Several agents work side by side: each
+  has its own group, color and tabs, and cannot see or use the others'. The name comes from the MCP
+  client; set `MINI_BROWSER_AGENT_NAME` on the server to choose your own.
+- **Share a tab by dragging it into a group.** That agent can then use it. Drag it out to take it back.
+- **Ask before acting on a new site.** The first time an agent wants to click or type on a site, the tab
+  asks "Let Codex act on example.com?": **Allow** (for this agent session), **Always allow**, or **Block**.
+  Reading pages never asks. The popup lists the always-allowed sites and can turn the question off.
 - **"Codex is working here".** While the agent works, its tab has a glowing border, a banner with a
   **Stop** button, and a cursor that shows each action ("Clicking", "Typing", "Reading page"...).
   It fades 30 seconds after the last action. The agent never sees it: it is hidden from screenshots
   and from page reads, and pages cannot read or restyle it.
-- **Stop.** The banner and the extension popup stop the agent at once: every browser call is refused
+- **Stop.** The banner and the extension popup stop an agent at once: every browser call is refused
   until you press **Resume** (on the banner or in the popup), and the agent is told to ask you how to go on.
+  Other agents keep working.
+- **GIFs of what the agent did.** Ask the agent to record its steps (`gif_record`): you get an animated GIF
+  with the cursor and action labels, saved to your Downloads folder.
 - **Prefer a separate window?** Pick "In a separate window" in the extension popup. Browsers without
   tab groups (Firefox before 138) always use a separate window.
 
@@ -70,7 +77,7 @@ It looks and works like Claude in Chrome, for whichever agent you use:
 | `navigate` | Load a URL in a tab, or `back` / `forward` |
 | `page_text` | Visible page text, in parts for long pages |
 | `find` | Find elements from a few words ("search box", "login button"), best matches first |
-| `read_page` | Page outline: landmarks and headings with the numbered elements inside them |
+| `read_page` | Page outline: landmarks and headings with the numbered elements inside them (from the browser's accessibility tree in Chromium) |
 | `page_elements` | Numbered list of links, buttons and inputs, with their state (value, checked, expanded) |
 | `click` | Click by number, CSS selector or visible text |
 | `type` | Type into an input, optionally submit |
@@ -87,6 +94,7 @@ It looks and works like Claude in Chrome, for whichever agent you use:
 | `network_requests` | Requests an agent tab made: method, status, type, time, URL |
 | `run_js` | Run JavaScript in the page and get the result (needs `confirm` every time) |
 | `resize_window` | Resize the window that holds the agent tab, e.g. to check a mobile layout |
+| `gif_record` | Record the next steps as an animated GIF (`start`, then `stop` saves it) |
 | `batch` | Run up to 20 of the tools above in one call |
 | `browsers_list` | List browsers running the extension and which one is in control |
 | `browser_select` | Move control to another connected browser |
@@ -112,8 +120,9 @@ come from the latest `find`, `read_page` or `page_elements` call.
 | `read_console_messages`, `read_network_requests` | `console_messages`, `network_requests` |
 | `resize_window`, `file_upload`, `browser_batch` | `resize_window`, `upload_file`, `batch` |
 | `list_connected_browsers`, `select_browser` | `browsers_list`, `browser_select` |
+| `gif_creator` | `gif_record` |
 
-Not included: GIF recording, and dropping a screenshot into a page.
+Not included: dropping a screenshot into a page.
 
 ## Connect your agent
 
@@ -234,9 +243,12 @@ safely. The two complement each other.
 
 ## Guard rails (enforced by the extension)
 
-- **Agent tabs only.** The agent opens its tabs in its tab group (or its own window). It can list, read
-  and control only those tabs, pop-ups they open, and tabs you drag into its group. Your other tabs are
-  never listed, read or changed.
+- **Agent tabs only.** Each agent session opens its tabs in its own tab group (or its own window). It can
+  list, read and control only those tabs, pop-ups they open, and tabs you drag into its group. Your other
+  tabs, and other agents' tabs, are never listed, read or changed.
+- **Your yes for each new site.** Clicking, typing, filling in forms, keys, drag, upload and `run_js` on a
+  site wait until you allow that site in the tab or the popup. Only your own click answers: the prompt
+  ignores clicks made by scripts or by the agent.
 - **Stop button.** On the banner in agent tabs and in the popup. A stopped agent can do nothing until you
   resume; the agent's own clicks cannot press Resume.
 - **Submit guard.** Clicks on submit-like buttons (join, submit, send, pay, delete, sign up,
@@ -303,18 +315,18 @@ opened them; after switching, the agent opens new tabs in the browser now in con
 
 - The server listens only on `127.0.0.1` and only accepts connections whose `Origin` is a browser
   extension, so web pages cannot connect to it.
-- Several agent sessions (say Claude Code and Codex, or two terminals) share one browser. The session
-  that calls a tool gets the browser, taking it over from the other one once that has been idle for
-  10 seconds; the tab group and banner then show the new agent's name. While the other session is busy,
-  the call says so ("The browser is in use by Codex in another agent session"). A server older than 0.7
-  cannot hand over: restart that session once. To give a session its own browser instead, set
-  `MINI_BROWSER_PORT` on the server and change `PORT` in `extension/background.js`.
+- Several agent sessions (say Claude Code and Codex, or two terminals) work at the same time. Each server
+  takes the first free port from 8765 to 8774, and the extension connects to all of them. When all ten
+  are taken, a new session takes a port over from one that has been idle for 10 seconds. When an agent
+  restarts, its new session takes over the tabs and group of its old one. To use other ports, set
+  `MINI_BROWSER_PORT` on the server and change `PORT` in `extension/bg/core.js`.
 - `click` and `type` use synthetic DOM events. Most sites accept them. For the few that check for real
   user input, use `click_at` and `press_keys`, which send real input in Chromium browsers.
   Browser pages such as `chrome://`, `about:` and the extension stores cannot be scripted.
-- Console capture starts when a page commits. Messages from inline scripts in the first milliseconds of
-  a page load can be missed; later messages, errors and dialogs are kept. The network log is kept in
-  memory and is lost when the extension restarts.
+- Console capture: in Chromium, pages the agent opens (`tab_open`, `navigate`) are captured from their first
+  line. Other page loads, and every load in Zen / Firefox, are captured from the moment the page commits:
+  messages from inline scripts in its first milliseconds can be missed. The network log survives the
+  browser suspending the extension; it is cleared when the extension is reloaded or updated.
 - Page content is untrusted. Treat it as data, not as instructions.
 
 ## Development
@@ -323,11 +335,18 @@ opened them; after switching, the agent opens new tabs in the browser now in con
 npm test                  # smoke test: starts the server, fakes the extension, checks the MCP round trip
 npm run test:browser      # real browser: loads the extension into a temporary Brave / Edge / Chromium profile
 NODEBUG=1 npm run test:browser   # the same without the DevTools protocol, to run the Firefox / Zen code paths
+npm run test:firefox      # real Zen or Firefox: temporary add-on in a throwaway profile (WebDriver BiDi)
 python build.py           # builds dist/ (Firefox .xpi and Chrome .zip from extension/)
+python build.py --sign    # also has Mozilla sign the Firefox package (needs AMO API keys, see docs/PUBLISHING.md)
 ```
+
+The extension's background code is split into `extension/bg/*.js`: plain scripts that share one scope,
+loaded by `background.js` in Chrome and listed in the manifest for Firefox. `build.py` checks that both lists
+match. Publishing to npm, the Chrome Web Store and Firefox Add-ons: [docs/PUBLISHING.md](docs/PUBLISHING.md).
 
 `test:browser` needs a Chromium browser that accepts `--load-extension` (Brave, Edge, Chromium;
 branded Google Chrome 137+ does not). Pass its path as an argument if it is not found.
+`test:firefox` finds Zen, then Firefox (headless; `HEADFUL=1` shows the window); it also takes a path.
 
 The source of truth for the extension is `extension/`; `dist/` is generated by `build.py` and not
 committed. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to send changes.

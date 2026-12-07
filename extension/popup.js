@@ -1,73 +1,92 @@
-// Toolbar popup: shows whether this browser is in control and lets the user switch.
+// Toolbar popup: the agent sessions working in this browser (Stop / Resume each), site questions waiting
+// for an answer, the sites agents may always act on, and where agent tabs open.
 const $ = (id) => document.getElementById(id);
-const ask = (cmd) => chrome.runtime.sendMessage({ cmd });
+const send = (msg) => chrome.runtime.sendMessage(msg);
+const el = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+};
+
+const COLORS = {
+  blue: '#2563eb', purple: '#9333ea', cyan: '#0891b2', green: '#16a34a', orange: '#ea580c',
+  pink: '#db2777', red: '#dc2626', yellow: '#ca8a04', grey: '#4b5563',
+};
 
 async function refresh() {
-  const s = await ask('status').catch(() => null);
-  const show = (id, on) => { $(id).hidden = !on; };
-  ['control', 'release', 'access', 'reconnect', 'stop', 'resume', 'mode'].forEach((id) => show(id, false));
-  $('others').hidden = true;
+  const s = await send({ cmd: 'status' }).catch(() => null);
+  $('reconnect').hidden = !!s?.connected;
+  $('access').hidden = !s || s.siteAccess;
 
-  // Where agent tabs open, when this browser has tab groups (Chrome, Edge, Brave; Firefox 138+).
-  if (s?.canGroup) {
-    show('mode', true);
-    for (const r of document.querySelectorAll('input[name=mode]')) r.checked = r.value === s.tabMode;
-  }
-  if (s?.stopped) {
-    show('resume', true);
-  } else if (s?.connected && s.active) {
-    show('stop', true);
-    $('stop').textContent = `Stop ${s.agent || 'the agent'}`;
-  }
+  // Questions from agents waiting for the user: the same as the prompt in the tab.
+  $('asks').replaceChildren(...(s?.sites?.prompts || []).map((q) => {
+    const buttons = [['once', 'Allow'], ['always', 'Always allow'], ['block', 'Block']].map(([d, text]) => {
+      const b = el('button', { textContent: text, className: d === 'once' ? '' : 'secondary' });
+      b.addEventListener('click', async () => { await send({ cmd: 'site-decision', id: q.id, decision: d }); refresh(); });
+      return b;
+    });
+    return el('div', { className: 'ask' }, el('div', { className: 'q', textContent: `Let ${q.label} act on ${q.host}?` }),
+      el('div', { className: 'buttons' }, ...buttons));
+  }));
 
+  const list = s?.sessions || [];
   if (!s || !s.connected) {
     $('dot').className = 'dot';
     $('state').textContent = 'Not connected';
-    $('detail').textContent = 'Waiting for the MCP server. Start your agent (Claude Code, Codex, OpenCode...), then retry.';
-    show('reconnect', true);
-    return;
-  }
-
-  const others = s.others || [];
-  if (others.length) {
-    $('others').replaceChildren(...others.map((o) => {
-      const li = document.createElement('li');
-      const name = document.createElement('span');
-      const role = document.createElement('span');
-      name.textContent = `${o.name} (#${o.id})`;
-      role.textContent = o.active ? 'in control' : 'standby';
-      li.append(name, role);
-      return li;
-    }));
-    $('others').hidden = false;
-  }
-
-  if (s.active) {
-    $('dot').className = s.stopped ? 'dot' : 'dot on';
-    $('state').textContent = s.stopped ? `${s.agent || 'Agent'} is stopped` : `${s.name} is in control`;
-    $('detail').textContent = s.stopped
-      ? 'Every browser action is refused until you resume.'
-      : `${s.agent || 'The agent'} works in this browser${others.length ? '. Other browsers wait on standby.' : '.'}`;
-    show('release', others.length > 0);
-    show('access', !s.siteAccess);
-  } else {
+    $('detail').textContent = 'Waiting for an agent. Start one with the Mini Browser MCP server (Claude Code, Codex, OpenCode...), then retry.';
+  } else if (!list.some((x) => x.active)) {
     $('dot').className = 'dot wait';
     $('state').textContent = `${s.name} is on standby`;
-    const boss = others.find((o) => o.active);
-    $('detail').textContent = boss
-      ? `${boss.name} is in control right now.`
-      : 'No browser is in control right now.';
-    show('control', true);
+    $('detail').textContent = 'Another browser is in control. Pick an agent below to control this browser instead.';
+  } else {
+    const stopped = list.filter((x) => x.stopped).length;
+    $('dot').className = stopped ? 'dot' : 'dot on';
+    $('state').textContent = `${list.length} agent${list.length === 1 ? '' : 's'} connected`;
+    $('detail').textContent = stopped ? 'A stopped agent can do nothing until you resume it.'
+      : 'Each agent works in its own tab group. Drag a tab into a group to share it, out to take it back.';
   }
+
+  $('sessions-box').hidden = !list.length;
+  $('sessions').replaceChildren(...list.map((x) => {
+    const actions = [];
+    if (x.active) {
+      const b = el('button', { textContent: x.stopped ? 'Resume' : 'Stop', className: x.stopped ? '' : 'stop' });
+      b.addEventListener('click', async () => { await send({ cmd: x.stopped ? 'resume' : 'stop', sid: x.sid }); refresh(); });
+      actions.push(b);
+    }
+    // Several browsers connected to this agent: only one is in control.
+    if (x.others.length) {
+      const b = el('button', { className: 'secondary', textContent: x.active ? 'Let other browser control' : 'Control this browser' });
+      b.addEventListener('click', async () => { await send({ cmd: x.active ? 'release' : 'activate', port: x.port }); setTimeout(refresh, 300); });
+      actions.push(b);
+    }
+    const state = !x.active ? 'standby: another browser is in control' : x.stopped ? 'stopped'
+      : `${x.tabs} tab${x.tabs === 1 ? '' : 's'}`;
+    return el('li', { className: 'session' },
+      el('div', { className: 'row' }, el('span', { className: 'swatch', style: `background:${COLORS[x.color] || COLORS.blue}` }),
+        el('span', { className: 'name', textContent: x.label }), ...actions),
+      el('div', { className: 'meta', textContent: state }));
+  }));
+
+  const sites = s?.sites || { ask: true, allowed: [] };
+  $('site-ask').checked = sites.ask;
+  $('sites-none').hidden = sites.allowed.length > 0;
+  $('sites').replaceChildren(...sites.allowed.map((host) => {
+    const b = el('button', { textContent: '×', title: `Ask again on ${host}` });
+    b.setAttribute('aria-label', `Remove ${host}`);
+    b.addEventListener('click', async () => { await send({ cmd: 'site-remove', host }); refresh(); });
+    return el('li', {}, el('span', { textContent: host }), b);
+  }));
+
+  // Where agent tabs open, when this browser has tab groups (Chrome, Edge, Brave; Firefox 138+).
+  $('mode').hidden = !s?.canGroup;
+  for (const r of document.querySelectorAll('input[name=mode]')) r.checked = r.value === s?.tabMode;
 }
 
-$('control').addEventListener('click', async () => { await ask('activate'); setTimeout(refresh, 300); });
-$('release').addEventListener('click', async () => { await ask('release'); setTimeout(refresh, 300); });
-$('reconnect').addEventListener('click', async () => { await ask('reconnect'); setTimeout(refresh, 800); });
-$('stop').addEventListener('click', async () => { await ask('stop'); refresh(); });
-$('resume').addEventListener('click', async () => { await ask('resume'); refresh(); });
+$('reconnect').addEventListener('click', async () => { await send({ cmd: 'reconnect' }); setTimeout(refresh, 800); });
+$('site-ask').addEventListener('change', (e) => send({ cmd: 'site-ask', on: e.target.checked }));
 for (const r of document.querySelectorAll('input[name=mode]')) {
-  r.addEventListener('change', () => chrome.runtime.sendMessage({ cmd: 'tab-mode', mode: r.value }));
+  r.addEventListener('change', () => send({ cmd: 'tab-mode', mode: r.value }));
 }
 $('access').addEventListener('click', async () => {
   // Must run inside the click handler: Firefox only shows the prompt for a user gesture.

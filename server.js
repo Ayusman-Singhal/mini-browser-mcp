@@ -8,6 +8,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { WebSocketServer } from 'ws';
 
 const PORT = Number(process.env.MINI_BROWSER_PORT || 8765);
@@ -346,12 +347,28 @@ const TOOLS = [
   },
   {
     name: 'resize_window',
-    description: 'Resize the agent window, e.g. 390x844 to see the mobile layout or 1280x800 for desktop.',
+    description: 'Resize the window that holds the agent tab, e.g. 390x844 to see the mobile layout or 1280x800 for desktop.',
     annotations: { title: 'Resize window', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: { tabId, width: { type: 'number' }, height: { type: 'number' } },
       required: ['width', 'height'],
+    },
+  },
+  {
+    name: 'gif_record',
+    description: 'Record your steps in the browser as an animated GIF, as the user sees them (page, cursor, action labels), ' +
+      'to show or share what you did. action "start" before the steps; every later tool call adds a frame of the current ' +
+      'tab while it is visible (start brings it to the front); "stop" saves the GIF and returns its file path; ' +
+      '"cancel" discards it. At most 150 frames.',
+    annotations: { title: 'Record GIF', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['start', 'stop', 'cancel'] },
+        path: { type: 'string', description: 'Where to save on "stop": an absolute path ending in .gif. Default: the Downloads folder.' },
+      },
+      required: ['action'],
     },
   },
   {
@@ -479,18 +496,23 @@ function allowOrigin(origin) {
   return false;
 }
 
-// ---------- Several agent sessions: the browser goes to the one that uses it ----------
-// Only one server can hold the port the extension connects to. Each agent session (Claude Code, Codex,
-// OpenCode...) starts its own server, so a later session finds the port taken. Instead of failing until
-// the first session exits, its next tool call asks the holder to hand the browser over: the holder agrees
-// when it has been idle for HANDOFF_IDLE_MS, closes its port, and the extension reconnects to the new
-// holder within a second. The first session takes the browser back the same way on its next call.
-// Web pages cannot ask: the request needs a custom header (so a cross-site POST needs a CORS preflight,
-// which is never answered) and must come without an Origin.
+// ---------- Several agent sessions, side by side ----------
+// Each agent session (Claude Code, Codex, OpenCode...) starts its own server. Each server takes the first free
+// port from PORT to PORT + PORT_COUNT - 1, and the extension keeps a connection to all of them, so sessions
+// work at the same time, each in its own tab group. The session id tells the extension which tabs are whose.
+//
+// When all ports are taken, a session's next tool call asks the holder of a port to hand it over: the holder
+// agrees when it has been idle for HANDOFF_IDLE_MS, closes its port, and the extension reconnects to the new
+// holder within a second. Web pages cannot ask: the request needs a custom header (so a cross-site POST needs
+// a CORS preflight, which is never answered) and must come without an Origin.
 
+const SESSION_ID = randomUUID();
+const PORT_COUNT = Math.max(1, Math.min(10, Number(process.env.MINI_BROWSER_PORT_COUNT) || 10));
 const HANDOFF_IDLE_MS = Number(process.env.MINI_BROWSER_HANDOFF_IDLE_MS) || 10000;
 const HANDOFF_HEADER = 'x-mini-browser';
 let listening = false;
+let boundPort = null;
+let boundAt = 0;
 let lastCallAt = 0;
 
 const httpServer = http.createServer((req, res) => {
@@ -515,53 +537,55 @@ const httpServer = http.createServer((req, res) => {
 });
 
 const wss = new WebSocketServer({ server: httpServer, verifyClient: ({ origin }) => allowOrigin(origin) });
-// The WebSocket server repeats the HTTP server's errors; those are handled on httpServer below.
+// The WebSocket server repeats the HTTP server's errors; listenOn handles them.
 wss.on('error', () => {});
+httpServer.on('error', (e) => { if (e.code !== 'EADDRINUSE') log(`server error: ${e.message}`); });
 
-const PORT_BUSY = `Port ${PORT} is held by another program that is not a Mini Browser MCP server of version 0.7 or later ` +
-  `(an older one from another agent session, or something else). Close that session or program, or set MINI_BROWSER_PORT ` +
-  `(also in the extension). Retrying every 30 s.`;
+const lastPort = PORT + PORT_COUNT - 1;
+const ALL_BUSY = `Ports ${PORT}-${lastPort} are all held by other agent sessions or programs. Close a session you no ` +
+  'longer use, or set MINI_BROWSER_PORT (also in the extension). Retrying every 30 s.';
 
 httpServer.on('listening', () => {
   listening = true;
+  boundAt = Date.now();
   bridgeError = null;
-  log(`waiting for extension on ws://127.0.0.1:${PORT}`);
-});
-httpServer.on('error', (e) => {
-  listening = false;
-  if (e.code === 'EADDRINUSE') {
-    bridgeError = PORT_BUSY;
-    log(`port ${PORT} in use; the next tool call asks its holder to hand the browser over`);
-  } else {
-    bridgeError = `WebSocket error: ${e.message}`;
-    log(bridgeError);
-  }
-  // Don't give up for the lifetime of the process: retry so this session recovers once the other one exits.
-  retryLater();
+  log(`waiting for extension on ws://127.0.0.1:${boundPort} (session ${SESSION_ID.slice(0, 8)})`);
 });
 
 function retryLater() {
   clearTimeout(rebind);
-  rebind = setTimeout(() => listenNow(), 30000);
+  rebind = setTimeout(async () => {
+    if (!(await listenNow())) retryLater();
+  }, 30000);
   rebind.unref?.();
 }
 
-// Resolves true once this server holds the port.
-function listenNow() {
-  if (listening) return Promise.resolve(true);
-  clearTimeout(rebind);
+function listenOn(port) {
   return new Promise((resolve) => {
     const ok = () => { httpServer.off('error', bad); resolve(true); };
     const bad = () => { httpServer.off('listening', ok); resolve(false); };
     httpServer.once('listening', ok);
     httpServer.once('error', bad);
-    httpServer.listen(PORT, '127.0.0.1');
+    boundPort = port;
+    httpServer.listen(port, '127.0.0.1');
   });
 }
 
-// Another agent session asked for the browser while this one was idle.
+// Resolves true once this server holds one of the ports.
+async function listenNow() {
+  if (listening) return true;
+  clearTimeout(rebind);
+  for (let port = PORT; port <= lastPort; port++) {
+    if (await listenOn(port)) return true;
+  }
+  boundPort = null;
+  bridgeError = ALL_BUSY;
+  return false;
+}
+
+// Another agent session asked for this port while this one was idle.
 function handOff(who) {
-  log(`${who} took over the browser; the next tool call here takes it back`);
+  log(`${who} took over port ${boundPort}; the next tool call here looks for a port again`);
   listening = false;
   bridgeError = `${who} (another agent session) is using the browser.`;
   httpServer.close();
@@ -569,10 +593,10 @@ function handOff(who) {
   retryLater();
 }
 
-function askHandoff() {
+function askHandoff(port) {
   return new Promise((resolve) => {
     const req = http.request({
-      host: '127.0.0.1', port: PORT, path: '/handoff', method: 'POST', timeout: 3000,
+      host: '127.0.0.1', port, path: '/handoff', method: 'POST', timeout: 3000,
       headers: { [HANDOFF_HEADER]: 'handoff', 'content-type': 'application/json' },
     }, (res) => {
       let body = '';
@@ -589,29 +613,39 @@ function askHandoff() {
   });
 }
 
-// Makes sure this server holds the port and a browser is connected, taking the browser over from an idle
-// agent session when needed.
+// Makes sure this server holds a port and a browser is connected, taking a port over from an idle agent
+// session when all are taken.
 async function acquire() {
-  if (listening) return;
-  if (!(await listenNow())) {
-    const r = await askHandoff();
-    if (r.status === 409) {
-      throw new Error(`The browser is in use by ${r.agent} in another agent session. Wait until it finishes, then try again.`);
-    }
-    if (r.status !== 200 && r.code !== 'ECONNREFUSED') throw new Error(PORT_BUSY);
+  if (!listening && !(await listenNow())) {
+    let busyWith = null;
     let got = false;
-    for (let i = 0; i < 20 && !got; i++) {
-      got = await listenNow();
-      if (!got) await new Promise((res) => setTimeout(res, 100));
+    for (let port = PORT; port <= lastPort && !got; port++) {
+      const r = await askHandoff(port);
+      if (r.status === 409) busyWith = busyWith || r.agent;
+      if (r.status !== 200 && r.code !== 'ECONNREFUSED') continue;
+      for (let i = 0; i < 20 && !got; i++) {
+        got = await listenOn(port);
+        if (!got) await new Promise((res) => setTimeout(res, 100));
+      }
+      if (got && r.status === 200) log(`took port ${port} over from ${r.agent}`);
     }
-    if (!got) throw new Error(bridgeError || PORT_BUSY);
-    if (r.status === 200) log(`took the browser over from ${r.agent}`);
+    if (!got) {
+      retryLater();
+      throw new Error(busyWith
+        ? `The browser is in use by ${busyWith} in another agent session, and no other port is free. Wait until it finishes, then try again.`
+        : ALL_BUSY);
+    }
   }
-  // The extension reconnects within a second after a handoff (3 s otherwise).
-  for (let i = 0; i < 50 && !(ext && ext.readyState === 1); i++) await new Promise((res) => setTimeout(res, 100));
+  // Just started listening: the extension tries each port every 3 seconds (within a second after a handoff).
+  while (!(ext && ext.readyState === 1) && Date.now() - boundAt < 8000) await new Promise((res) => setTimeout(res, 100));
 }
 
-listenNow();
+listenNow().then((ok) => {
+  if (!ok) {
+    log(`ports ${PORT}-${lastPort} are taken; the next tool call asks an idle session to hand one over`);
+    retryLater();
+  }
+});
 
 // ---------- Several browsers: one in control, the rest on standby ----------
 // Every browser running the extension stays connected. Exactly one is in control (`ext`);
@@ -631,7 +665,7 @@ function sendState(ws) {
   const c = clients.get(ws);
   if (!c || ws.readyState !== 1) return;
   const others = clientList().filter((o) => o.id !== c.id);
-  ws.send(JSON.stringify({ type: 'state', id: c.id, active: ws === ext, others }));
+  ws.send(JSON.stringify({ type: 'state', id: c.id, active: ws === ext, others, session: SESSION_ID, agent: agentName }));
 }
 
 function broadcastState() {
@@ -745,7 +779,7 @@ function callExtension(method, params) {
     }, CALL_TIMEOUT_MS);
     const settle = (fn) => (v) => { lastCallAt = Date.now(); fn(v); };
     pending.set(id, { resolve: settle(resolve), reject: settle(reject), timer });
-    ext.send(JSON.stringify({ id, method, params, agent: agentName }));
+    ext.send(JSON.stringify({ id, method, params, agent: agentName, session: SESSION_ID }));
   });
 }
 
@@ -845,6 +879,37 @@ async function runBatch(args) {
   return Object.assign(out, { failed });
 }
 
+// Where gif_record saves: the path the agent gave, or the Downloads folder (the temp folder if there is none).
+function gifPath(wanted) {
+  if (wanted) {
+    const p = String(wanted);
+    if (!path.isAbsolute(p) || !/\.gif$/i.test(p)) throw new Error('path must be an absolute path ending in .gif');
+    if (!fs.existsSync(path.dirname(p))) throw new Error(`Folder not found: ${path.dirname(p)}`);
+    return p;
+  }
+  const downloads = path.join(os.homedir(), 'Downloads');
+  const dir = fs.existsSync(downloads) ? downloads : os.tmpdir();
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+  const who = agentName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'agent';
+  return path.join(dir, `mini-browser-${who}-${stamp}.gif`);
+}
+
+async function recordGif(args) {
+  const action = String(args?.action || '').toLowerCase();
+  // Check the path first, so a bad one does not cost the recording.
+  const file = action === 'stop' ? gifPath(args?.path) : null;
+  const result = await callExtension('gif_record', { action });
+  if (action !== 'stop') return [{ type: 'text', text: String(result) }];
+  const bytes = Buffer.from(String(result?.gif || ''), 'base64');
+  if (!bytes.length) throw new Error('The browser sent no GIF data.');
+  fs.writeFileSync(file, bytes);
+  return [{
+    type: 'text',
+    text: `Saved ${file}: ${result.frames} frames, ${result.width}x${result.height} px, ${result.seconds} s, ` +
+      `${Math.round(bytes.length / 1024)} KB.${result.full ? ' Frames stopped at 150; later steps are not in it.' : ''}`,
+  }];
+}
+
 async function callTool(name, args) {
   if (!ENABLED.some((t) => t.name === name)) {
     throw new Error(TOOLS.some((t) => t.name === name)
@@ -868,6 +933,7 @@ async function callTool(name, args) {
     const active = ext && clients.get(ext);
     if (active?.caps?.debugger === false) args.files = inlineFiles(args.paths);
   }
+  if (name === 'gif_record') return recordGif(args);
   const result = await callExtension(name, args || {});
   if (result && typeof result.image === 'string') {
     const m = result.image.match(/^data:(.+?);base64,(.*)$/);
@@ -890,6 +956,7 @@ async function handle(msg) {
   switch (method) {
     case 'initialize': {
       agentName = agentLabel(params?.clientInfo);
+      broadcastState(); // the extension names this session's tab group
       // Echo the client's version if we support it, otherwise answer with our
       // newest supported one (per the MCP spec's version negotiation).
       const requested = params?.protocolVersion;

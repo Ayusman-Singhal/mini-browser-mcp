@@ -5,36 +5,49 @@
   <title>Mini Browser MCP</title>
   <style>
     :root {
-      --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0;
+      --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --soft: #f6f8fa;
       --on: #1a7f37; --wait: #6e7781; --off: #b54708; --btn: #1f2328; --btn-fg: #ffffff;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #161b22; --fg: #e6edf3; --muted: #9198a1; --line: #30363d;
+        --bg: #161b22; --fg: #e6edf3; --muted: #9198a1; --line: #30363d; --soft: #21262d;
         --on: #3fb950; --wait: #9198a1; --off: #d29922; --btn: #e6edf3; --btn-fg: #161b22;
       }
     }
     * { box-sizing: border-box; }
     body {
-      margin: 0; width: 280px; padding: 14px 16px 16px; background: var(--bg); color: var(--fg);
+      margin: 0; width: 320px; padding: 14px 16px 16px; background: var(--bg); color: var(--fg);
       font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
     }
     h1 { margin: 0 0 10px; font-size: 14px; font-weight: 600; }
+    h2 { margin: 14px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
     .status { display: flex; align-items: center; gap: 8px; font-weight: 600; }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--off); flex: none; }
     .dot.on { background: var(--on); }
     .dot.wait { background: var(--wait); }
     p { margin: 6px 0 0; color: var(--muted); }
-    ul { margin: 8px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
-    li { padding: 6px 0; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; }
-    li span:last-child { color: var(--muted); }
+    ul { margin: 0; padding: 0; list-style: none; }
+    .session { padding: 8px 0; border-top: 1px solid var(--line); }
+    .session:last-child { border-bottom: 1px solid var(--line); }
+    .row { display: flex; align-items: center; gap: 8px; }
+    .swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+    .name { font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .meta { color: var(--muted); font-size: 12px; margin: 2px 0 0 18px; }
+    .ask { margin-top: 10px; padding: 10px; border-radius: 8px; border: 2px solid var(--off); background: var(--soft); }
+    .ask .q { font-weight: 600; }
+    .buttons { display: flex; gap: 6px; margin-top: 8px; }
     button {
       display: block; width: 100%; margin-top: 12px; padding: 8px 10px; border-radius: 6px;
       border: 1px solid var(--btn); background: var(--btn); color: var(--btn-fg);
       font: inherit; font-weight: 600; cursor: pointer;
     }
+    .buttons button, .session button { margin-top: 0; padding: 5px 8px; font-size: 12px; }
+    .session button { width: auto; flex: none; }
     button.secondary { background: transparent; color: var(--fg); border-color: var(--line); }
-    #stop { background: var(--off); border-color: var(--off); color: #fff; }
+    button.stop { background: var(--off); border-color: var(--off); color: #fff; }
+    .sites li { display: flex; align-items: center; justify-content: space-between; padding: 3px 0; }
+    .sites button { width: auto; margin: 0; padding: 0 6px; border: 0; background: transparent; color: var(--muted); font-size: 15px; }
+    label.check { display: flex; align-items: flex-start; gap: 6px; cursor: pointer; }
     fieldset { margin: 12px 0 0; padding: 8px 10px 6px; border: 1px solid var(--line); border-radius: 6px; }
     legend { padding: 0 4px; color: var(--muted); font-size: 12px; }
     fieldset label { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
@@ -46,16 +59,22 @@
   <h1>Mini Browser MCP</h1>
   <div class="status"><span class="dot" id="dot"></span><span id="state">Checking…</span></div>
   <p id="detail"></p>
-  <ul id="others" hidden></ul>
-  <button id="stop" hidden>Stop the agent</button>
-  <button id="resume" hidden>Resume the agent</button>
+  <div id="asks"></div>
+  <section id="sessions-box" hidden>
+    <h2>Agents</h2>
+    <ul id="sessions"></ul>
+  </section>
+  <section>
+    <h2>Sites</h2>
+    <label class="check"><input type="checkbox" id="site-ask"> Ask before an agent clicks or types on a site for the first time</label>
+    <p id="sites-none">No site is always allowed.</p>
+    <ul class="sites" id="sites"></ul>
+  </section>
   <fieldset id="mode" hidden>
     <legend>Open agent tabs</legend>
     <label><input type="radio" name="mode" value="group"> In a tab group in my window</label>
     <label><input type="radio" name="mode" value="window"> In a separate window</label>
   </fieldset>
-  <button id="control" hidden>Control this browser</button>
-  <button id="release" class="secondary" hidden>Let the other browser control</button>
   <button id="access" class="secondary" hidden>Allow access to all websites</button>
   <button id="reconnect" class="secondary" hidden>Retry connection</button>
   <script src="popup.js"></script>

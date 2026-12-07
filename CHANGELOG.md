@@ -1,5 +1,72 @@
 # Changelog
 
+## 0.8.0
+
+Several agents at once, and your yes before acting on a new site.
+
+Several agent sessions side by side
+
+- Each agent session (one MCP server) gets its own tab group, color, tabs, banner and Stop. Two agents, say
+  Claude Code and Codex, now work at the same time instead of taking turns: each server takes the first free
+  port from 8765 to 8774 and the extension connects to all of them. A session cannot see or use another
+  session's tabs; `tabs_list` shows only its own.
+- When an agent restarts, its new session takes over the tabs and group of its old one.
+- Taking a port over from an idle session (0.7) now happens only when all ten ports are taken.
+- Stop and Resume work per agent, from its banner or from the popup.
+
+Site permissions (like Claude in Chrome)
+
+- The first time an agent clicks, types, fills in a form, presses keys, drags, uploads or runs a script on a
+  site, the tab asks "Let Codex act on example.com?": Allow (for this agent session), Always allow, or Block
+  (for this session). The call waits up to 25 s for the answer, then tells the agent to ask you.
+  Reading pages never asks.
+- Only the user's own click answers: the prompt ignores clicks made by scripts or by the agent.
+- The popup shows waiting questions, lists the always-allowed sites (remove with ×), and can turn the
+  question off. The badge shows ASK while a question waits.
+
+New tool
+
+- `gif_record`: records the agent's next steps as an animated GIF, as the user sees them (page, banner,
+  cursor and action labels). `start`, then `stop` saves it (default: the Downloads folder) and returns the
+  path. Encoded in the extension: one palette, only the changed part of each frame. At most 150 frames.
+
+Better tools
+
+- `read_page` in Chromium builds the page outline from the browser's accessibility tree: real roles and
+  accessible names (an icon button is named by its image's alt text), landmarks, headings, and hidden
+  content left out. Element numbers still work with every tool.
+- Console capture in Chromium starts before the first line of pages the agent opens with `tab_open` or
+  `navigate`, so the first inline `console.log` is kept.
+- The network log is saved to session storage every 2 s, so it survives the browser suspending the extension.
+
+Fixes
+
+- Zen and Firefox: every tool failed with "restoreNet is not defined". Firefox runs a background script's
+  promises before it loads the next script, so start-up code reached into files not loaded yet. Start-up
+  now waits until every background script is loaded.
+- `tab_open` reported `about:blank` while a slow page was still loading; it now reports the address loading.
+
+Popup
+
+- Lists the connected agents with their group color, tab count, and Stop / Resume; site questions and
+  settings; where agent tabs open.
+
+Tests
+
+- `npm run test:firefox`: the extension in real Zen or Firefox (temporary add-on, throwaway profile, WebDriver
+  BiDi). Runs the same checks as `test:browser`, answers the site question with a real click, records a GIF,
+  and checks two agent sessions. The checks both browser tests share are in `tests/common-checks.js`.
+
+Packaging
+
+- The extension's background code is split into `extension/bg/*.js` (plain scripts, one shared scope);
+  `build.py` checks that Chrome's loader and Firefox's manifest list the same files.
+- Extension icons.
+- `python build.py --sign` has Mozilla sign the Firefox package (with your AMO API keys), so release Firefox
+  and Zen install it without `xpinstall.signatures.required`.
+- `PRIVACY.md`, store listings and permission justifications (`docs/store/`), and the release steps for npm,
+  the Chrome Web Store, Edge and Firefox Add-ons (`docs/PUBLISHING.md`).
+
 ## 0.7.0
 
 One browser MCP for every agent and every browser: the tools of Claude in Chrome for Claude Code, Codex,
