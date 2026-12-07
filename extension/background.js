@@ -53,7 +53,7 @@ let others = [];
 let agentName = 'Agent';
 // Set when the user presses Stop on the banner or in the popup; every call is refused until Resume.
 let stopped = false;
-chrome.storage.session.get({ stopped: false }).then((s) => { stopped = s.stopped === true; });
+chrome.storage.session.get({ stopped: false, agentName: 'Agent' }).then((s) => { stopped = s.stopped === true; agentName = s.agentName || 'Agent'; });
 
 async function browserName() {
   try { if (navigator.brave && await navigator.brave.isBrave()) return 'Brave'; } catch {}
@@ -147,7 +147,12 @@ function connect() {
     }
     // The server names the agent from its MCP client (Claude Code, Codex, OpenCode...), for the tab group
     // and the "... is working here" banner.
-    if (typeof msg.agent === 'string' && msg.agent.trim()) agentName = msg.agent.trim().slice(0, 40);
+    if (typeof msg.agent === 'string' && msg.agent.trim() && msg.agent.trim().slice(0, 40) !== agentName) {
+      agentName = msg.agent.trim().slice(0, 40);
+      chrome.storage.session.set({ agentName }).catch(() => {});
+      // Another agent session took over: the tab group carries its name.
+      agentGroup().then((g) => g && g.title !== agentName && chrome.tabGroups.update(g.id, { title: agentName })).catch(() => {});
+    }
     try {
       const result = await runWithActivity(msg.method, msg.params || {});
       ws.send(JSON.stringify({ id: msg.id, result }));
@@ -155,10 +160,11 @@ function connect() {
       ws.send(JSON.stringify({ id: msg.id, error: String(e?.message || e) }));
     }
   };
-  ws.onclose = () => {
+  ws.onclose = (ev) => {
     setBadge(false);
     clearInterval(pingTimer);
-    setTimeout(connect, 3000);
+    // 4001: another agent session took the browser over; its server is listening already.
+    setTimeout(connect, ev.code === 4001 ? 400 : 3000);
   };
   ws.onerror = () => {}; // onclose follows
 }
@@ -725,7 +731,9 @@ async function getTab(tabId) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // skipBlank: ignore the blank page a new tab shows before its real URL loads.
-function waitForLoad(tabId, { skipBlank = false, timeoutMs = 15000 } = {}) {
+// fresh: ignore a late "complete" from the page that is being left; wait for the new load to start first.
+function waitForLoad(tabId, { skipBlank = false, fresh = false, timeoutMs = 15000 } = {}) {
+  let started = !fresh;
   return new Promise((resolve) => {
     const done = () => {
       chrome.tabs.onUpdated.removeListener(listener);
@@ -733,7 +741,9 @@ function waitForLoad(tabId, { skipBlank = false, timeoutMs = 15000 } = {}) {
       resolve();
     };
     const listener = (id, info, t) => {
-      if (id !== tabId || info.status !== 'complete') return;
+      if (id !== tabId) return;
+      if (info.status === 'loading') started = true;
+      if (info.status !== 'complete' || !started) return;
       if (skipBlank && (!t?.url || t.url === 'about:blank')) return;
       done();
     };
@@ -1245,7 +1255,7 @@ async function run(method, p) {
     }
     case 'navigate': {
       const tab = await getTab(p.tabId);
-      const loaded = waitForLoad(tab.id);
+      const loaded = waitForLoad(tab.id, { fresh: true });
       if (p.url === 'back') await chrome.tabs.goBack(tab.id);
       else if (p.url === 'forward') await chrome.tabs.goForward(tab.id);
       else await chrome.tabs.update(tab.id, { url: normalizeUrl(p.url) });

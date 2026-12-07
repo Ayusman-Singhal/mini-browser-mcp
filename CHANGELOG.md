@@ -17,6 +17,12 @@ Looks and works like Claude in Chrome
 - Stop (banner or popup) refuses every call until Resume. The badge shows STOP meanwhile.
 - `tabs_list` shows which tabs are in the agent's group. Manifest: adds `tabGroups`.
 
+Several agent sessions
+
+- A second agent session no longer fails with "port in use": its next tool call takes the browser over
+  from the other session once that one has been idle for 10 s (otherwise it is told who is using it).
+  The extension reconnects at once and the tab group takes the new agent's name.
+
 New tools
 
 - `read_page`: page outline (landmarks, headings) with the numbered elements inside it.
@@ -77,6 +83,7 @@ Security fixes
 Other fixes
 
 - `wait_for` reports an invalid CSS selector at once instead of timing out, and accepts `timeout_ms: 0`.
+- `navigate` could return before the new page started loading, and report the old page.
 - Network events that arrive while the extension restarts are kept for agent tabs instead of dropped.
 - `click` reported the element's text from after the click.
 - Agent tabs open blank and are claimed before the page loads, so capture covers the first load.

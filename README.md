@@ -303,10 +303,12 @@ opened them; after switching, the agent opens new tabs in the browser now in con
 
 - The server listens only on `127.0.0.1` and only accepts connections whose `Origin` is a browser
   extension, so web pages cannot connect to it.
-- Only one MCP session can own the browser at a time (one port). A second session reports
-  "Port 8765 is already in use. Retrying in 30s." and picks the port up automatically once
-  the other session exits. Set `MINI_BROWSER_PORT` on the server and change `PORT` in
-  `extension/background.js` to run another pair.
+- Several agent sessions (say Claude Code and Codex, or two terminals) share one browser. The session
+  that calls a tool gets the browser, taking it over from the other one once that has been idle for
+  10 seconds; the tab group and banner then show the new agent's name. While the other session is busy,
+  the call says so ("The browser is in use by Codex in another agent session"). A server older than 0.7
+  cannot hand over: restart that session once. To give a session its own browser instead, set
+  `MINI_BROWSER_PORT` on the server and change `PORT` in `extension/background.js`.
 - `click` and `type` use synthetic DOM events. Most sites accept them. For the few that check for real
   user input, use `click_at` and `press_keys`, which send real input in Chromium browsers.
   Browser pages such as `chrome://`, `about:` and the extension stores cannot be scripted.

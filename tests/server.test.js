@@ -14,7 +14,7 @@ const PIN_FILE = path.join(os.tmpdir(), `mbm-test-pins-${process.pid}.json`);
 fs.rmSync(PIN_FILE, { force: true });
 const srv = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
   cwd: ROOT,
-  env: { ...process.env, MINI_BROWSER_PORT: String(PORT), MINI_BROWSER_PIN_FILE: PIN_FILE },
+  env: { ...process.env, MINI_BROWSER_PORT: String(PORT), MINI_BROWSER_PIN_FILE: PIN_FILE, MINI_BROWSER_HANDOFF_IDLE_MS: '1500' },
   stdio: ['pipe', 'pipe', 'inherit'],
 });
 
@@ -281,6 +281,60 @@ fakeCalls.length = 0;
 await rpc('tools/call', { name: 'scroll', arguments: { index: 4 } });
 await rpc('tools/call', { name: 'screenshot', arguments: { region: [0, 0, 100, 50] } });
 check(fakeCalls[0]?.params?.index === 4 && fakeCalls[1]?.params?.region?.length === 4, 'scroll index and screenshot region relayed');
+
+// Two agent sessions: a second server on the same port takes the browser over once the first is idle,
+// instead of failing with "port in use".
+const srvB = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+  cwd: ROOT,
+  env: { ...process.env, MINI_BROWSER_PORT: String(PORT), MINI_BROWSER_PIN_FILE: PIN_FILE },
+  stdio: ['pipe', 'pipe', 'ignore'],
+});
+const waitingB = new Map();
+let bufB = '';
+srvB.stdout.on('data', (d) => {
+  bufB += d;
+  let i;
+  while ((i = bufB.indexOf('\n')) >= 0) {
+    const m = JSON.parse(bufB.slice(0, i));
+    bufB = bufB.slice(i + 1);
+    waitingB.get(m.id)?.(m);
+  }
+});
+let idB = 0;
+const rpcB = (method, params) => new Promise((res) => {
+  const n = ++idB;
+  waitingB.set(n, res);
+  srvB.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: n, method, params }) + '\n');
+});
+const textOf = (r) => r.result?.content?.map((c) => c.text).join(' ') || '';
+await sleep(400);
+await rpcB('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'opencode', version: '0' } });
+await rpc('tools/call', { name: 'page_text', arguments: {} });
+const busyB = await rpcB('tools/call', { name: 'page_text', arguments: {} });
+check(busyB.result?.isError && /in use by Claude Code/.test(textOf(busyB)), `a second session waits while the first is busy (${textOf(busyB).slice(0, 80)})`);
+// The first server drops the extension with code 4001; the extension reconnects, now to the second server.
+let fakeB = null;
+const callsB = [];
+// Like the real extension: retry shortly after a 4001 close, and again on failure.
+const reconnectB = () => {
+  fakeB = new WebSocket(`ws://127.0.0.1:${PORT}`, { origin: 'chrome-extension://abc' });
+  fakeB.on('error', () => setTimeout(reconnectB, 300));
+  fakeB.on('message', (d) => {
+    const m = JSON.parse(d);
+    if (!m.method) return;
+    callsB.push(m);
+    fakeB.send(JSON.stringify({ id: m.id, result: 'page in session B' }));
+  });
+};
+fake.on('close', (code) => { if (code === 4001) setTimeout(reconnectB, 300); });
+await sleep(1700);
+const tookB = await rpcB('tools/call', { name: 'page_text', arguments: {} });
+check(!tookB.result?.isError && /session B/.test(textOf(tookB)) && callsB[0]?.agent === 'OpenCode',
+  `a second session takes the browser over from an idle one (${textOf(tookB).slice(0, 80)})`);
+const backA = await rpc('tools/call', { name: 'page_text', arguments: {} });
+check(backA.result?.isError && /in use by OpenCode/.test(textOf(backA)), `the first session is told who has the browser (${textOf(backA).slice(0, 80)})`);
+fakeB?.close();
+srvB.stdin.end();
 
 fake.close();
 srv.stdin.end();

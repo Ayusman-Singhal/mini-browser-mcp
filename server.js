@@ -4,6 +4,7 @@
 // extension, which connects to a WebSocket on 127.0.0.1.
 
 import readline from 'node:readline';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -478,32 +479,139 @@ function allowOrigin(origin) {
   return false;
 }
 
-const wss = new WebSocketServer({
-  host: '127.0.0.1',
-  port: PORT,
-  verifyClient: ({ origin }) => allowOrigin(origin),
+// ---------- Several agent sessions: the browser goes to the one that uses it ----------
+// Only one server can hold the port the extension connects to. Each agent session (Claude Code, Codex,
+// OpenCode...) starts its own server, so a later session finds the port taken. Instead of failing until
+// the first session exits, its next tool call asks the holder to hand the browser over: the holder agrees
+// when it has been idle for HANDOFF_IDLE_MS, closes its port, and the extension reconnects to the new
+// holder within a second. The first session takes the browser back the same way on its next call.
+// Web pages cannot ask: the request needs a custom header (so a cross-site POST needs a CORS preflight,
+// which is never answered) and must come without an Origin.
+
+const HANDOFF_IDLE_MS = Number(process.env.MINI_BROWSER_HANDOFF_IDLE_MS) || 10000;
+const HANDOFF_HEADER = 'x-mini-browser';
+let listening = false;
+let lastCallAt = 0;
+
+const httpServer = http.createServer((req, res) => {
+  if (req.method === 'POST' && req.url === '/handoff' && req.headers[HANDOFF_HEADER] === 'handoff' && !req.headers.origin) {
+    let body = '';
+    req.on('data', (d) => { body += d; if (body.length > 2000) req.destroy(); });
+    req.on('end', () => {
+      let who = 'another agent';
+      try {
+        const j = JSON.parse(body);
+        if (typeof j.agent === 'string' && j.agent.trim()) who = j.agent.trim().slice(0, 40);
+      } catch {}
+      const busy = pending.size > 0 || Date.now() - lastCallAt < HANDOFF_IDLE_MS;
+      res.writeHead(busy ? 409 : 200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ agent: agentName, busy }));
+      if (!busy) handOff(who);
+    });
+    return;
+  }
+  res.writeHead(426, { 'content-type': 'text/plain' });
+  res.end('Mini Browser MCP: WebSocket only');
 });
 
-wss.on('listening', () => {
+const wss = new WebSocketServer({ server: httpServer, verifyClient: ({ origin }) => allowOrigin(origin) });
+// The WebSocket server repeats the HTTP server's errors; those are handled on httpServer below.
+wss.on('error', () => {});
+
+const PORT_BUSY = `Port ${PORT} is held by another program that is not a Mini Browser MCP server of version 0.7 or later ` +
+  `(an older one from another agent session, or something else). Close that session or program, or set MINI_BROWSER_PORT ` +
+  `(also in the extension). Retrying every 30 s.`;
+
+httpServer.on('listening', () => {
+  listening = true;
   bridgeError = null;
   log(`waiting for extension on ws://127.0.0.1:${PORT}`);
 });
-wss.on('error', (e) => {
+httpServer.on('error', (e) => {
+  listening = false;
   if (e.code === 'EADDRINUSE') {
-    bridgeError = `Port ${PORT} is already in use (another session may own the browser). Close it or set MINI_BROWSER_PORT. Retrying in 30s.`;
-    log(bridgeError);
-    // Don't give up for the lifetime of the process: retry so this session
-    // recovers once the other one exits.
-    clearTimeout(rebind);
-    rebind = setTimeout(() => {
-      try { wss.close(); } catch {}
-      wss.listen({ host: '127.0.0.1', port: PORT });
-    }, 30000);
+    bridgeError = PORT_BUSY;
+    log(`port ${PORT} in use; the next tool call asks its holder to hand the browser over`);
   } else {
     bridgeError = `WebSocket error: ${e.message}`;
     log(bridgeError);
   }
+  // Don't give up for the lifetime of the process: retry so this session recovers once the other one exits.
+  retryLater();
 });
+
+function retryLater() {
+  clearTimeout(rebind);
+  rebind = setTimeout(() => listenNow(), 30000);
+  rebind.unref?.();
+}
+
+// Resolves true once this server holds the port.
+function listenNow() {
+  if (listening) return Promise.resolve(true);
+  clearTimeout(rebind);
+  return new Promise((resolve) => {
+    const ok = () => { httpServer.off('error', bad); resolve(true); };
+    const bad = () => { httpServer.off('listening', ok); resolve(false); };
+    httpServer.once('listening', ok);
+    httpServer.once('error', bad);
+    httpServer.listen(PORT, '127.0.0.1');
+  });
+}
+
+// Another agent session asked for the browser while this one was idle.
+function handOff(who) {
+  log(`${who} took over the browser; the next tool call here takes it back`);
+  listening = false;
+  bridgeError = `${who} (another agent session) is using the browser.`;
+  httpServer.close();
+  for (const ws of clients.keys()) ws.close(4001, 'handoff');
+  retryLater();
+}
+
+function askHandoff() {
+  return new Promise((resolve) => {
+    const req = http.request({
+      host: '127.0.0.1', port: PORT, path: '/handoff', method: 'POST', timeout: 3000,
+      headers: { [HANDOFF_HEADER]: 'handoff', 'content-type': 'application/json' },
+    }, (res) => {
+      let body = '';
+      res.on('data', (d) => { body += d; });
+      res.on('end', () => {
+        let j = {};
+        try { j = JSON.parse(body); } catch {}
+        resolve({ status: res.statusCode, agent: typeof j.agent === 'string' ? j.agent : 'another agent' });
+      });
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', (e) => resolve({ status: 0, code: e.code }));
+    req.end(JSON.stringify({ agent: agentName }));
+  });
+}
+
+// Makes sure this server holds the port and a browser is connected, taking the browser over from an idle
+// agent session when needed.
+async function acquire() {
+  if (listening) return;
+  if (!(await listenNow())) {
+    const r = await askHandoff();
+    if (r.status === 409) {
+      throw new Error(`The browser is in use by ${r.agent} in another agent session. Wait until it finishes, then try again.`);
+    }
+    if (r.status !== 200 && r.code !== 'ECONNREFUSED') throw new Error(PORT_BUSY);
+    let got = false;
+    for (let i = 0; i < 20 && !got; i++) {
+      got = await listenNow();
+      if (!got) await new Promise((res) => setTimeout(res, 100));
+    }
+    if (!got) throw new Error(bridgeError || PORT_BUSY);
+    if (r.status === 200) log(`took the browser over from ${r.agent}`);
+  }
+  // The extension reconnects within a second after a handoff (3 s otherwise).
+  for (let i = 0; i < 50 && !(ext && ext.readyState === 1); i++) await new Promise((res) => setTimeout(res, 100));
+}
+
+listenNow();
 
 // ---------- Several browsers: one in control, the rest on standby ----------
 // Every browser running the extension stays connected. Exactly one is in control (`ext`);
@@ -622,6 +730,7 @@ function selectBrowser(id) {
 
 function callExtension(method, params) {
   if (bridgeError) return Promise.reject(new Error(bridgeError));
+  lastCallAt = Date.now();
   if (!ext || ext.readyState !== 1) {
     return Promise.reject(new Error(clients.size
       ? `No browser is in control (all stepped aside). Connected:\n${listBrowsers()}\nUse browser_select, or click "Control this browser" in the extension popup.`
@@ -634,7 +743,8 @@ function callExtension(method, params) {
       pending.delete(id);
       reject(new Error(`${method} timed out after ${CALL_TIMEOUT_MS / 1000}s`));
     }, CALL_TIMEOUT_MS);
-    pending.set(id, { resolve, reject, timer });
+    const settle = (fn) => (v) => { lastCallAt = Date.now(); fn(v); };
+    pending.set(id, { resolve: settle(resolve), reject: settle(reject), timer });
     ext.send(JSON.stringify({ id, method, params, agent: agentName }));
   });
 }
@@ -742,6 +852,7 @@ async function callTool(name, args) {
       : `Unknown tool: ${name}`);
   }
   if (name === 'batch') return runBatch(args);
+  await acquire();
   // Browser selection is handled here in the server, not by an extension.
   if (name === 'browsers_list') return [{ type: 'text', text: listBrowsers() }];
   if (name === 'browser_select') return [{ type: 'text', text: selectBrowser(Number(args?.id)) }];
@@ -824,4 +935,4 @@ rl.on('line', (line) => {
   try { msg = JSON.parse(line); } catch { return replyError(null, -32700, 'Parse error'); }
   handle(msg).catch((e) => log('handler error:', e));
 });
-rl.on('close', () => { wss.close(); process.exit(0); });
+rl.on('close', () => { httpServer.close(); process.exit(0); });
