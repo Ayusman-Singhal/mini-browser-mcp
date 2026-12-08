@@ -62,6 +62,9 @@ Packaging
 - The extension's background code is split into `extension/bg/*.js` (plain scripts, one shared scope);
   `build.py` checks that Chrome's loader and Firefox's manifest list the same files.
 - Extension icons.
+- Firefox add-on id: `mini-browser-mcp@ayusman-singhal.github.io` (was `mini-browser-mcp@local`), the id for
+  Firefox Add-ons.
+- Store screenshots in `docs/store/screenshots/`.
 - `python build.py --sign` has Mozilla sign the Firefox package (with your AMO API keys), so release Firefox
   and Zen install it without `xpinstall.signatures.required`.
 - `PRIVACY.md`, store listings and permission justifications (`docs/store/`), and the release steps for npm,

@@ -100,7 +100,7 @@ async function decideSite(id, decision) {
     S[key] = [...new Set([...(S[key] || []), q.host])];
     await saveSessions();
   }
-  overlay(q.tabId, { ask: null });
+  overlay(q.tabId, { ask: false }); // not null: Chrome drops null properties from executeScript args
   q.waiters.forEach((resolve) => resolve(decision));
   setBadge();
   return true;

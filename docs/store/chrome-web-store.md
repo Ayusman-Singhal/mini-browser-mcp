@@ -1,4 +1,4 @@
-# Chrome Web Store listing
+# Chrome Web Store and Edge Add-ons listing
 
 ## Name
 

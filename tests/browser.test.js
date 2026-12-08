@@ -230,6 +230,13 @@ try {
   await swEval('decideSite([...sitePrompts.keys()][0], "once")');
   const clicked = await firstClick;
   check(!clicked.err && /clicked/.test(clicked.text), 'after Allow the action goes ahead', clicked.text);
+  const cardGone = await swEval(`(async () => {
+    const s = ${SESSION('Codex')};
+    const [r] = await chrome.scripting.executeScript({ target: { tabId: s.last },
+      func: () => !globalThis.__mbmOverlay.wrap.classList.contains('asking') });
+    return r.result;
+  })()`);
+  check(cardGone === true, 'the question disappears from the tab once answered');
   const noAsk = await call('click', { selector: '#user' });
   check(!noAsk.err, 'Allow lasts for the session', noAsk.text);
   // Block, on another host name for the same server.

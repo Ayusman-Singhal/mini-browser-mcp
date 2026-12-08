@@ -21,9 +21,12 @@ npm publish
 `package.json` `files` limits the package to the server, the extension source, `build.py`, README and LICENSE.
 Users run it with `npx -y mini-browser-mcp`.
 
-## 3. Chrome Web Store
+## 3. Chrome Web Store (one-time US$5 fee)
 
-1. Developer dashboard: https://chrome.google.com/webstore/devconsole (one-time registration fee).
+Free alternatives for Chromium browsers: Edge Add-ons (below), and the Chrome zip on the GitHub release,
+which users unzip and load with "Load unpacked" (Chrome, Brave, Vivaldi, Opera).
+
+1. Developer dashboard: https://chrome.google.com/webstore/devconsole (one-time US$5 registration fee).
 2. New item > upload `dist/mini-browser-mcp-<version>-chrome.zip`.
 3. Fill in the listing from [store/chrome-web-store.md](store/chrome-web-store.md): description, category,
    single purpose, the justification for every permission, and the data usage answers.
@@ -35,9 +38,13 @@ After it is published, the extension id is fixed. The server pairs with the firs
 origin it sees; users who switch from the unpacked extension to the store one delete
 `~/.mini-browser-mcp/allowed-origins.json` once.
 
-Edge Add-ons (https://partner.microsoft.com/dashboard/microsoftedge) takes the same zip and listing.
+## 3b. Edge Add-ons (free)
 
-## 4. Firefox Add-ons (AMO)
+Partner Center: https://partner.microsoft.com/dashboard/microsoftedge (free registration with a Microsoft
+account). New extension > upload the same `dist/mini-browser-mcp-<version>-chrome.zip`, and use the same
+listing text, privacy policy URL and screenshots as the Chrome Web Store.
+
+## 4. Firefox Add-ons (AMO, free)
 
 Two ways:
 
@@ -52,9 +59,10 @@ Two ways:
   The signed `.xpi` lands in `dist/signed/`. Release Firefox and Zen install it without changing
   `xpinstall.signatures.required`.
 
-The add-on id is `mini-browser-mcp@local` (`browser_specific_settings.gecko.id` in the manifest). AMO ties the
-listing to it, so pick the final id before the first upload and never change it afterwards.
+The add-on id is `mini-browser-mcp@ayusman-singhal.github.io` (`browser_specific_settings.gecko.id` in the
+manifest). AMO ties the listing to it: never change it after the first upload.
 
 ## 5. GitHub release
 
-Tag the commit (`git tag v<version> && git push --tags`) and attach the Chrome zip and the signed Firefox `.xpi`.
+Tag the commit (`git tag v<version> && git push origin v<version>`), then on GitHub: Releases > Draft a new
+release > pick the tag, paste the CHANGELOG entry, and attach the Chrome zip and the signed Firefox `.xpi`.

@@ -53,7 +53,7 @@
   },
   "browser_specific_settings": {
     "gecko": {
-      "id": "mini-browser-mcp@local",
+      "id": "mini-browser-mcp@ayusman-singhal.github.io",
       "strict_min_version": "128.0",
       "data_collection_permissions": {
         "required": [
