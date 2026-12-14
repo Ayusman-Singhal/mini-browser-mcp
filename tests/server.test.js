@@ -178,6 +178,37 @@ check(!back.result?.isError && /x\.test/.test(back.result?.content?.[0]?.text), 
 const unknownBrowser = await rpc('tools/call', { name: 'browser_select', arguments: { id: 999 } });
 check(unknownBrowser.result?.isError, 'browser_select refuses an unknown id');
 
+// Pairing repair (0.9.0): a reinstalled Firefox-family extension arrives with a new moz UUID and
+// the stale pin used to lock it out forever. The popup's Pair button and the day-stale prune fix it.
+const savedPins = fs.readFileSync(PIN_FILE, 'utf8');
+const staleDay = new Date(Date.now() - 2 * 86400000);
+const writePins = (list, when) => { fs.writeFileSync(PIN_FILE, JSON.stringify(list) + '\n'); if (when) fs.utimesSync(PIN_FILE, when, when); };
+const tryOpen = (origin) => new Promise((res) => {
+  const s = new WebSocket(`ws://127.0.0.1:${PORT}`, { origin });
+  const to = setTimeout(() => { try { s.close(); } catch {} res(false); }, 2500);
+  s.on('open', () => { clearTimeout(to); res(s); });
+  s.on('error', () => { clearTimeout(to); res(false); });
+});
+writePins(['chrome-extension://abc', 'moz-extension://old-uuid'], staleDay);
+const psRes = await fetch(`http://127.0.0.1:${PORT}/pair-status`, { headers: { origin: 'moz-extension://new-uuid' } });
+const ps = await psRes.json();
+check(psRes.ok && ps.paired === false && ps.canPair === true, 'pair-status reports an unpaired extension behind a stale pin');
+const pairRes = await fetch(`http://127.0.0.1:${PORT}/pair`, { method: 'POST', headers: { origin: 'moz-extension://new-uuid', 'x-mini-browser': 'pair' } });
+const pairJson = await pairRes.json().catch(() => ({}));
+const pinsAfterPair = JSON.parse(fs.readFileSync(PIN_FILE, 'utf8'));
+check(pairRes.ok && pairJson.paired === true && pinsAfterPair.includes('moz-extension://new-uuid')
+  && !pinsAfterPair.includes('moz-extension://old-uuid') && pinsAfterPair.includes('chrome-extension://abc'),
+  'POST /pair replaces the stale same-scheme pin and keeps the other scheme');
+writePins(['chrome-extension://abc', 'moz-extension://ancient-uuid'], staleDay);
+const fresh = await tryOpen('moz-extension://fresh-uuid');
+const pinsAfterPrune = JSON.parse(fs.readFileSync(PIN_FILE, 'utf8'));
+check(fresh !== false && pinsAfterPrune.includes('moz-extension://fresh-uuid') && !pinsAfterPrune.includes('moz-extension://ancient-uuid'),
+  'a day-old same-scheme pin is pruned on connect and the newcomer paired');
+if (fresh) fresh.close();
+const stranger = await tryOpen('moz-extension://stranger-uuid');
+check(stranger === false, 'a fresh same-scheme pin still refuses a stranger origin');
+fs.writeFileSync(PIN_FILE, savedPins); // restore for the sections below (open sockets are unaffected)
+
 const shot = await rpc('tools/call', { name: 'screenshot', arguments: {} });
 check(shot.result?.content?.[0]?.type === 'image' && shot.result.content[0].data === 'QUJD', 'screenshot becomes image content');
 check(shot.result?.content?.[1]?.type === 'text' && /100x50/.test(shot.result.content[1].text), 'screenshot note follows as text');

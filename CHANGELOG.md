@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0
+
+Pairing repair, so a browser update stops bricking the connection.
+
+Fixes
+
+- Reinstalling or updating the extension in Zen/Firefox assigns a new `moz-extension://` ID, and the
+  server's first-per-scheme pin then refused every handshake: the popup only said "Not connected"
+  while the background looped failed WebSocket attempts on every port. Now a same-scheme pin untouched
+  for over a day is pruned on connect and the newcomer paired, and the popup probes each server's new
+  localhost `/pair-status` endpoint: when a server is running but doesn't recognize this extension, it
+  says so and offers a **Pair this extension** button (POST `/pair`, your click is the consent) that
+  replaces the stale pin and reconnects. Deleting `~/.mini-browser-mcp/allowed-origins.json` still
+  resets pairing manually.
+
 ## 0.8.0
 
 Several agents at once, and your yes before acting on a new site.

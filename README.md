@@ -275,7 +275,11 @@ safely. The two complement each other.
 - **No private windows.** The manifest sets `"incognito": "not_allowed"`.
 - **Paired extension only (server).** The first `chrome-extension://` and the first
   `moz-extension://` origin that connect are saved in `~/.mini-browser-mcp/allowed-origins.json`.
-  Any other extension is refused. Delete that file to pair again (for example after a reinstall).
+  Any other extension is refused. A browser update or reinstall changes the Firefox-family
+  extension's `moz-extension://` ID, which used to lock it out until the file was deleted by hand;
+  now the server prunes a same-scheme pin untouched for over a day, and the popup offers a
+  **Pair this extension** button (backed by the server's localhost `/pair-status` + `/pair`
+  endpoints) to replace a stale pairing immediately. Deleting the file still resets pairing.
 
 ## Zen and Firefox
 

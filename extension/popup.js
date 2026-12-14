@@ -8,6 +8,30 @@ const el = (tag, props = {}, ...kids) => {
   return e;
 };
 
+// Pairing repair: a browser update/reinstall gives this extension a new moz-extension UUID, and a
+// server that still holds the old pin refuses every handshake (the popup just says "Not connected").
+// Probe each server port's /pair-status; when one answers "canPair", offer the Pair button, which
+// POSTs /pair (your click is the consent) and asks the background to reconnect.
+let pairServers = [];
+let probingPair = false;
+async function probePairing() {
+  if (probingPair) return;
+  probingPair = true;
+  try {
+    const tries = [];
+    for (let port = 8765; port <= 8774; port++) {
+      tries.push(fetch(`http://127.0.0.1:${port}/pair-status`, { signal: AbortSignal.timeout(600) })
+        .then((r) => (r.ok ? r.json() : null)).catch(() => null));
+    }
+    pairServers = (await Promise.all(tries)).filter(Boolean);
+    const unpaired = pairServers.filter((x) => x.canPair);
+    $('pair').hidden = !unpaired.length;
+    if (unpaired.length) {
+      $('detail').textContent = `An agent server is running (port ${unpaired[0].port}) but it doesn't recognize this extension — a browser update or reinstall changes the extension's ID, leaving a stale pairing. Click "Pair this extension" to replace it.`;
+    }
+  } finally { probingPair = false; }
+}
+
 const COLORS = {
   blue: '#2563eb', purple: '#9333ea', cyan: '#0891b2', green: '#16a34a', orange: '#ea580c',
   pink: '#db2777', red: '#dc2626', yellow: '#ca8a04', grey: '#4b5563',
@@ -16,6 +40,7 @@ const COLORS = {
 async function refresh() {
   const s = await send({ cmd: 'status' }).catch(() => null);
   $('reconnect').hidden = !!s?.connected;
+  $('pair').hidden = true;
   $('access').hidden = !s || s.siteAccess;
 
   // Questions from agents waiting for the user: the same as the prompt in the tab.
@@ -34,6 +59,7 @@ async function refresh() {
     $('dot').className = 'dot';
     $('state').textContent = 'Not connected';
     $('detail').textContent = 'Waiting for an agent. Start one with the Mini Browser MCP server (Claude Code, Codex, OpenCode...), then retry.';
+    probePairing();
   } else if (!list.some((x) => x.active)) {
     $('dot').className = 'dot wait';
     $('state').textContent = `${s.name} is on standby`;
@@ -84,6 +110,13 @@ async function refresh() {
 }
 
 $('reconnect').addEventListener('click', async () => { await send({ cmd: 'reconnect' }); setTimeout(refresh, 800); });
+$('pair').addEventListener('click', async () => {
+  for (const srv of pairServers.filter((x) => x.canPair)) {
+    try { await fetch(`http://127.0.0.1:${srv.port}/pair`, { method: 'POST', headers: { 'x-mini-browser': 'pair' } }); } catch {}
+  }
+  await send({ cmd: 'reconnect' });
+  setTimeout(refresh, 800);
+});
 $('site-ask').addEventListener('change', (e) => send({ cmd: 'site-ask', on: e.target.checked }));
 for (const r of document.querySelectorAll('input[name=mode]')) {
   r.addEventListener('change', () => send({ cmd: 'tab-mode', mode: r.value }));

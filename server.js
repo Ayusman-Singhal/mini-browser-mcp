@@ -492,7 +492,21 @@ function allowOrigin(origin) {
     log(`paired with ${origin} (saved in ${PIN_FILE})`);
     return true;
   }
-  log(`refused ${origin}: not the paired extension. To allow it, add it to ${PIN_FILE} or delete that file to pair again.`);
+  // A reinstalled/updated Firefox-family extension gets a fresh moz-extension UUID, and the
+  // pin file's last write is then days old: the same-scheme pin is stale, so prune it and pair
+  // the newcomer instead of locking the browser out until someone deletes the file by hand.
+  // (The popup's Pair button covers the fresh-pin case via POST /pair below.)
+  try {
+    const ageMs = Date.now() - fs.statSync(PIN_FILE).mtimeMs;
+    if (ageMs > 24 * 3600 * 1000) {
+      const kept = pins.filter((p) => !p.startsWith(scheme + ':'));
+      kept.push(origin);
+      savePins(kept);
+      log(`re-paired ${origin} (stale ${scheme} pin pruned after ${Math.round(ageMs / 3600000)}h; the popup's Pair button replaces a fresh pin immediately)`);
+      return true;
+    }
+  } catch {}
+  log(`refused ${origin}: not the paired extension. To allow it, use the popup's Pair button, add it to ${PIN_FILE}, or delete that file to pair again.`);
   return false;
 }
 
@@ -530,6 +544,49 @@ const httpServer = http.createServer((req, res) => {
       res.end(JSON.stringify({ agent: agentName, busy }));
       if (!busy) handOff(who);
     });
+    return;
+  }
+  // Pairing repair for the extension popup: a browser update/reinstall changes the moz-extension
+  // UUID, and the stale pin then refuses every handshake with no diagnosable signal in the popup.
+  // GET /pair-status tells the popup whether opening a Pair button would help; POST /pair (custom
+  // header, so web pages would need a CORS preflight that is never answered; extension Origin only,
+  // and ACAO is echoed only to extension origins) replaces the same-scheme pin. Both are driven by
+  // the user's own click in the popup, which is the consent the pin exists to record.
+  if (req.method === 'GET' && req.url === '/pair-status') {
+    const origin = req.headers.origin || '';
+    const pins = loadPins();
+    const scheme = (origin.split(':')[0] || '').toLowerCase();
+    const paired = pins.includes(origin);
+    const headers = { 'content-type': 'application/json' };
+    if (EXT_ORIGIN.test(origin)) headers['access-control-allow-origin'] = origin;
+    res.writeHead(200, headers);
+    res.end(JSON.stringify({
+      agent: agentName,
+      port: boundPort,
+      paired,
+      canPair: EXT_ORIGIN.test(origin) && !paired && pins.some((p) => p.startsWith(`${scheme}:`)),
+      pinnedSchemes: [...new Set(pins.map((p) => p.split(':')[0]))],
+    }));
+    return;
+  }
+  if (req.method === 'OPTIONS' && req.url === '/pair' && EXT_ORIGIN.test(req.headers.origin || '')) {
+    res.writeHead(204, {
+      'access-control-allow-origin': req.headers.origin,
+      'access-control-allow-headers': HANDOFF_HEADER,
+      'access-control-allow-methods': 'POST',
+    });
+    res.end();
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/pair' && req.headers[HANDOFF_HEADER] === 'pair' && EXT_ORIGIN.test(req.headers.origin || '')) {
+    const origin = req.headers.origin;
+    const scheme = origin.split(':')[0].toLowerCase();
+    const pins = loadPins().filter((p) => !p.startsWith(`${scheme}:`));
+    pins.push(origin);
+    savePins(pins);
+    log(`paired ${origin} from the extension popup (previous ${scheme} pin replaced)`);
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': origin });
+    res.end(JSON.stringify({ paired: true, origin }));
     return;
   }
   res.writeHead(426, { 'content-type': 'text/plain' });
