@@ -39,6 +39,7 @@ jobs:
       # Mozilla's signed package so release Firefox/Zen can install it.
       # Without them the unsigned .xpi from build.py is attached as-is.
       - name: Sign Firefox package if AMO credentials are configured
+        continue-on-error: true # a signing failure must not block npm/GitHub publishing
         env:
           WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
           WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
@@ -48,7 +49,15 @@ jobs:
             exit 0
           fi
           python3 build.py --sign
-          cp dist/signed/*.xpi "dist/mini-browser-mcp-${GITHUB_REF_NAME#v}-firefox.xpi"
+
+      - name: Use the signed Firefox package if signing succeeded
+        run: |
+          if ls dist/signed/*.xpi >/dev/null 2>&1; then
+            cp dist/signed/*.xpi "dist/mini-browser-mcp-${GITHUB_REF_NAME#v}-firefox.xpi"
+            echo "Attaching the Mozilla-signed Firefox package."
+          else
+            echo "::warning::Firefox package is UNSIGNED (signing skipped or failed). Sign it locally and replace the asset on the release if needed."
+          fi
 
       - name: Extract release notes from CHANGELOG.md
         run: |

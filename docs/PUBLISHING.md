@@ -87,7 +87,9 @@ Two ways:
   For the workflow: add the credentials as the `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` repository
   secrets (Settings > Secrets and variables > Actions). `release.yml` detects them, runs
   `build.py --sign` and attaches Mozilla's signed package instead of the unsigned one; without them
-  it attaches the unsigned `.xpi` and says so in the log. Unlike npm there is no OIDC trusted
+  it attaches the unsigned `.xpi` and says so in the log. A signing failure (for example wrong
+  credential values) warns and attaches the unsigned package rather than blocking the npm and
+  GitHub release — check the step log, fix the secrets, and sign locally to replace the asset. Unlike npm there is no OIDC trusted
   publishing for AMO, so these are long-lived account credentials: anyone holding them can sign and
   upload versions, so keep them only in repo secrets (never in code or chat) and rotate them if
   they leak.
