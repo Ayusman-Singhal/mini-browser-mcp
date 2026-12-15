@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `docs/protocol.md`: the server↔extension wire protocol — call/result shapes, control messages
+  (`hello`, `state`, `ping`, `activate`, `release`), reconnects, several browsers and sessions,
+  port handoff, and origin pairing including the popup's `/pair` repair (#2).
+- CAPTCHA guard broadened: GeeTest, PerimeterX/HUMAN, DataDome, Kasada and Imperva/Incapsula
+  frames, PerimeterX/GeeTest widgets, and more bot-check phrases. Invisible and hidden widgets
+  still do not trigger it; browser tests now cover both directions (#1).
+
 ## 0.9.1
 
 Docs and packaging cleanup; no server or extension behavior changes.

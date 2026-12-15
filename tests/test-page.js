@@ -28,8 +28,31 @@ export const PAGE = `<!doctype html><html><head><title>E2E</title><style>
 <div id="far"><button>Far button</button></div>
 </body></html>`;
 
+// CAPTCHA-guard pages: /captcha has a PerimeterX widget, a GeeTest frame and bot-check text;
+// /captcha-iframe only the frame (its src contains no "captcha"); /captcha-invisible only an
+// invisible widget and a hidden one, which must not trigger the guard.
+const captchaPage = (inner) => `<!doctype html><html><head><title>Captcha</title></head><body>
+<h1>Guarded page</h1>${inner}
+<button id="normal" onclick="document.getElementById('out').textContent = 'clicked normal'">Normal button</button>
+<div id="out">-</div></body></html>`;
+
 export const startWeb = (WEB_PORT) => http.createServer((req, res) => {
   if (req.url === '/api/data') { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('nope'); }
+  if (req.url === '/captcha') {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    return res.end(captchaPage(`<div id="px-captcha" style="width:200px;height:50px">Press and hold</div>
+      <iframe src="https://static.geetest.com/lib/gt4.js" style="width:300px;height:80px"></iframe>
+      <p>Please solve the captcha to continue</p>`));
+  }
+  if (req.url === '/captcha-iframe') {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    return res.end(captchaPage(`<iframe src="https://static.geetest.com/lib/gt4.js" style="width:300px;height:80px"></iframe>`));
+  }
+  if (req.url === '/captcha-invisible') {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    return res.end(captchaPage(`<div class="h-captcha" data-size="invisible" style="width:200px;height:60px"></div>
+      <div id="px-captcha" style="display:none;width:200px;height:50px"></div>`));
+  }
   if (req.url === '/csp') {
     res.writeHead(200, { 'content-type': 'text/html', 'content-security-policy': "script-src 'self' 'unsafe-inline'" });
     return res.end('<!doctype html><title>CSP</title><p>strict page</p>');

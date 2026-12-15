@@ -91,18 +91,22 @@ function pageAction(action, opts) {
       '[role=combobox],[role=textbox],[role=searchbox],[role=slider],' +
       '[contenteditable=""],[contenteditable=true],[onclick]';
 
+    // Providers: reCAPTCHA, hCaptcha, Cloudflare Turnstile/challenge, Arkose/FunCaptcha, GeeTest,
+    // PerimeterX/HUMAN, DataDome, Kasada, Imperva/Incapsula. Only visible widgets/frames count,
+    // and invisible ones (data-size="invisible", size=invisible frames) never trigger: sites run
+    // those in the background on legitimate pages, and blocking on them was pure false positives.
     const detectCaptcha = () => {
       const frame = [...document.querySelectorAll('iframe')].find((f) =>
-        /recaptcha|hcaptcha|challenges\.cloudflare\.com|turnstile|arkoselabs|funcaptcha|captcha/i.test(f.src || '') &&
+        /recaptcha|hcaptcha|challenges\.cloudflare\.com|turnstile|arkoselabs|funcaptcha|geetest|px-cloud|perimeterx|datadome|kasada|incapsula|imperva|captcha/i.test(f.src || '') &&
         !/size=invisible/i.test(f.src || '') && visible(f));
       if (frame) {
         try { return `captcha frame from ${new URL(frame.src).hostname}`; } catch { return 'captcha frame'; }
       }
-      const widget = [...document.querySelectorAll('.g-recaptcha,.h-captcha,.cf-turnstile,#challenge-form,#cf-challenge-running')]
+      const widget = [...document.querySelectorAll('.g-recaptcha,.h-captcha,.cf-turnstile,#cf-turnstile,#challenge-form,#cf-challenge-running,#px-captcha,.geetest_panel,.geetest_qr')]
         .find((e) => visible(e) && e.getAttribute('data-size') !== 'invisible');
       if (widget) return 'captcha widget on page';
       const head = `${document.title} ${(document.body?.innerText || '').slice(0, 3000)}`.toLowerCase();
-      const m = head.match(/verify you are human|verify you're human|i'?m not a robot|checking your browser|just a moment\.\.\.|press and hold|are you a robot|unusual traffic|complete the security check/);
+      const m = head.match(/verify you are human|verify you're human|verify you are not a robot|confirm you are human|i'?m not a robot|checking your browser|just a moment\.\.\.|press and hold|are you a robot|unusual traffic|complete the security check|solve the captcha|complete the captcha|slide to verify|drag the slider/);
       return m ? `page says "${m[0]}"` : null;
     };
 

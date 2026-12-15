@@ -105,4 +105,20 @@ export async function commonChecks({ call, check, BASE, REPO, mode }) {
   const blocked = await call('run_js', { code: '1' });
   check(blocked.err && /BLOCKED/.test(blocked.text), 'run_js without confirm is blocked');
   const pw = await call('form_input', { selector: '#pass', value: 'x' });
-  check(pw.err && /password/i.test(pw.text), 'form_input refuses password field', pw.text);}
+  check(pw.err && /password/i.test(pw.text), 'form_input refuses password field', pw.text);
+
+  // 12. CAPTCHA guard: provider widgets/frames and bot-check text block actions and warn on
+  // reads; invisible or hidden widgets do not block (fewer false positives).
+  await call('navigate', { url: BASE + 'captcha' });
+  const capText = await call('page_text');
+  check(!capText.err && /WARNING: CAPTCHA/.test(capText.text), 'captcha page warns on read', capText.text.slice(0, 120));
+  const capClick = await call('click', { selector: '#normal' });
+  check(capClick.err && /BLOCKED: CAPTCHA/.test(capClick.text), 'captcha widget/frame/text blocks click', capClick.text);
+  await call('navigate', { url: BASE + 'captcha-iframe' });
+  const capFrame = await call('click', { selector: '#normal' });
+  check(capFrame.err && /BLOCKED: CAPTCHA/.test(capFrame.text), 'GeeTest captcha frame blocks click', capFrame.text);
+  await call('navigate', { url: BASE + 'captcha-invisible' });
+  const invClick = await call('click', { selector: '#normal' });
+  const invOut = await call('run_js', { code: "document.getElementById('out').textContent", confirm: true });
+  check(!invClick.err && invOut.text === 'clicked normal', 'invisible/hidden captcha widgets do not block', invClick.text + ' | ' + invOut.text);
+  await call('navigate', { url: BASE });}
