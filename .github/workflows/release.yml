@@ -34,6 +34,22 @@ jobs:
       - run: npm test
       - run: python3 build.py
 
+      # Signing is optional: with the AMO credentials configured (repo secrets
+      # WEB_EXT_API_KEY / WEB_EXT_API_SECRET), replace the unsigned .xpi with
+      # Mozilla's signed package so release Firefox/Zen can install it.
+      # Without them the unsigned .xpi from build.py is attached as-is.
+      - name: Sign Firefox package if AMO credentials are configured
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
+        run: |
+          if [ -z "$WEB_EXT_API_KEY" ] || [ -z "$WEB_EXT_API_SECRET" ]; then
+            echo "AMO credentials not configured; attaching the unsigned .xpi."
+            exit 0
+          fi
+          python3 build.py --sign
+          cp dist/signed/*.xpi "dist/mini-browser-mcp-${GITHUB_REF_NAME#v}-firefox.xpi"
+
       - name: Extract release notes from CHANGELOG.md
         run: |
           python3 - <<'PY'

@@ -76,12 +76,20 @@ Two ways:
   > upload `dist/mini-browser-mcp-<version>-firefox.xpi`. Listing text: [store/firefox-amo.md](store/firefox-amo.md).
   AMO asks for the source code when a package is minified or built; this one is neither, so the upload is the source.
 - **Unlisted** (signed file you host yourself, for example on GitHub releases): create API credentials at
-  https://addons.mozilla.org/developers/addon/api/key/, then
-  ```
-  WEB_EXT_API_KEY=... WEB_EXT_API_SECRET=... python build.py --sign
-  ```
-  The signed `.xpi` lands in `dist/signed/`. Release Firefox and Zen install it without changing
-  `xpinstall.signatures.required`.
+  https://addons.mozilla.org/developers/addon/api/key/, then either sign locally
+  (`WEB_EXT_API_KEY=... WEB_EXT_API_SECRET=... python build.py --sign`; the signed `.xpi` lands in
+  `dist/signed/`) or let the release workflow sign it. Release Firefox and Zen install the signed file
+  without changing `xpinstall.signatures.required`; the unsigned `.xpi` from a plain `build.py` run
+  installs only with that setting off (or as a temporary add-on).
+
+  For the workflow: add the credentials as the `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET` repository
+  secrets (Settings > Secrets and variables > Actions). `release.yml` detects them, runs
+  `build.py --sign` and attaches Mozilla's signed package instead of the unsigned one; without them
+  it attaches the unsigned `.xpi` and says so in the log. Unlike npm there is no OIDC trusted
+  publishing for AMO, so these are long-lived account credentials: anyone holding them can sign and
+  upload versions, so keep them only in repo secrets (never in code or chat) and rotate them if
+  they leak. A release already published before the secrets were added keeps its unsigned asset
+  until you sign locally and replace the file on the GitHub release.
 
 The add-on id is `mini-browser-mcp@ayusman-singhal.github.io` (`browser_specific_settings.gecko.id` in the
 manifest). AMO ties the listing to it: never change it after the first upload.
@@ -89,10 +97,10 @@ manifest). AMO ties the listing to it: never change it after the first upload.
 ## 5. GitHub release
 
 Automatic: pushing a `v<version>` tag runs `.github/workflows/release.yml`, which runs the tests,
-builds both browser packages, publishes to npm (step 2) and creates the GitHub release with the
-Chrome zip and the (unsigned) Firefox `.xpi` attached and the CHANGELOG entry as notes. The
-workflow refuses to run when the tag and `package.json` disagree. For the signed Firefox `.xpi`,
-upload it to the release by hand afterwards (step 4, `python build.py --sign` locally).
+builds both browser packages, signs the Firefox package when the step-4 secrets are configured,
+publishes to npm (step 2) and creates the GitHub release with the Chrome zip and the Firefox
+`.xpi` attached and the CHANGELOG entry as notes. The workflow refuses to run when the tag and
+`package.json` disagree.
 
 So a release is: bump both versions, move the CHANGELOG entry, commit, then
 `git tag v<version> && git push origin v<version>`. Pushing `main` alone publishes nothing: CI
