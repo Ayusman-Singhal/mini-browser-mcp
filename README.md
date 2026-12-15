@@ -1,6 +1,7 @@
 # Mini Browser MCP
 
 [![CI](https://github.com/Ayusman-Singhal/mini-browser-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Ayusman-Singhal/mini-browser-mcp/actions)
+[![npm](https://img.shields.io/npm/v/mini-browser-mcp)](https://www.npmjs.com/package/mini-browser-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Node](https://img.shields.io/badge/node-%E2%89%A518-blue.svg)](package.json)
 [![M8ven Score](https://m8ven.ai/badge/mcp/ayusman-singhal-mini-browser-mcp-1a4a07?v=e05c1734d93580d8cf66c3e160940775)](https://m8ven.ai/mcp/ayusman-singhal-mini-browser-mcp-1a4a07?s=readme)
@@ -30,7 +31,7 @@ your agent (any MCP client)  --stdio-->  server.js  --ws://127.0.0.1:8765-8774--
    claude mcp add -s user mini-browser -- npx -y mini-browser-mcp      # Claude Code
    codex mcp add mini-browser -- npx -y mini-browser-mcp               # Codex CLI
    ```
-2. Load the extension into your browser ([step 3 of Setup](#setup)).
+2. Load the extension into your browser (see [Setup](#setup), step 2).
 3. Start a new agent session. The extension icon shows a green **ON** badge when it is connected.
 
 ## Why
@@ -201,29 +202,40 @@ On Windows, a client that cannot start `npx` directly can use `"command": "cmd"`
 
 ## Setup
 
-1. Clone this repository and install the server dependency:
+Requirements: Node.js 18 or later for the server. Python 3 is only needed to build the extension
+from source; the release downloads below do not need it.
+
+1. **Connect your agent** ([Connect your agent](#connect-your-agent)). The command is
+   `npx -y mini-browser-mcp`; from a clone, use `node /path/to/mini-browser-mcp/server.js` instead
+   (after `npm install` in the clone).
+2. **Install the extension**, one way per browser:
+
+   **From the latest [GitHub release](https://github.com/Ayusman-Singhal/mini-browser-mcp/releases/latest)**
+   (easiest, no clone):
+   - **Chrome / Edge / Brave / Opera / Vivaldi / Arc:** download `mini-browser-mcp-<version>-chrome.zip`,
+     unzip it, open `chrome://extensions` (Edge: `edge://extensions`), turn on **Developer mode**,
+     click **Load unpacked** and pick the unzipped folder.
+   - **Zen / Firefox:** download `mini-browser-mcp-<version>-firefox.xpi` (signed by Mozilla), open
+     `about:addons` > gear > **Install Add-on From File**, pick the file. It installs permanently —
+     no `about:config` change needed.
+
+   **From source** (for development):
    ```
    git clone https://github.com/Ayusman-Singhal/mini-browser-mcp.git
    cd mini-browser-mcp
    npm install
+   python build.py
    ```
-2. Register it with your agent ([Connect your agent](#connect-your-agent)), using
-   `node /path/to/mini-browser-mcp/server.js` as the command.
-3. Load the extension:
-   - **Chrome / Edge / Brave / Opera / Vivaldi / Arc:** open `chrome://extensions` (Edge: `edge://extensions`),
-     turn on **Developer mode**, click **Load unpacked**, pick the `extension` folder.
-   - **Zen / Firefox:** run `python build.py`, then either
-     - *permanent:* set `xpinstall.signatures.required` to `false` in `about:config`, open
-       `about:addons` > gear > **Install Add-on From File**, pick
-       `dist/mini-browser-mcp-<version>-firefox.xpi`; or
-     - *temporary:* `about:debugging#/runtime/this-firefox` > **Load Temporary Add-on** > pick
-       `dist/firefox/manifest.json` (removed when the browser restarts).
-
-     Then click the toolbar icon once and allow access to all websites. An orange **!** badge
-     means the server is connected but site access is still off.
-   - **Chrome build without Firefox keys:** `dist/chrome/` (Load unpacked) or the `-chrome.zip`.
-4. Start a new agent session. The extension icon shows a green **ON** badge once the server
-   is running and connected. It retries every 30 seconds; click the icon to retry now.
+   - **Chrome-family:** **Load unpacked** and pick the `extension` folder (or `dist/chrome/`).
+   - **Zen / Firefox:** load `dist/firefox/manifest.json` as a temporary add-on via
+     `about:debugging#/runtime/this-firefox` > **Load Temporary Add-on** (removed when the browser
+     restarts). The locally built `.xpi` is unsigned; installing it permanently requires setting
+     `xpinstall.signatures.required` to `false` in `about:config`, which disables signature checks
+     for add-ons in that profile — prefer the signed release file above.
+3. **Allow site access, then start a new agent session.** Click the toolbar icon once and allow
+   access to all websites. An orange **!** badge means the server is connected but site access is
+   still off. The icon shows a green **ON** badge once the server is running and connected; it
+   retries every 30 seconds, and clicking the icon retries immediately.
 
 ## How it compares
 
@@ -235,7 +247,7 @@ On Windows, a client that cannot start `npx` directly can use `"command": "cmd"`
 | CAPTCHA / bot checks | Detected: pauses and asks you | You solve it in the automation window | Usually manual |
 | Guard rails | Enforced by the extension (agent tabs only, confirm, no passwords) | Full control, no guard rails | Policy layer in the agent |
 | Runs where | Local, `127.0.0.1` only | Local or remote | Local |
-| Install | npm + one extension | npm | Python + npm |
+| Install | `npx` + one extension download | npm | Python + npm |
 
 The trade-off: automation frameworks are more flexible and run headless on servers;
 Mini Browser MCP is for **letting an agent work inside the browser you actually use**,
@@ -283,7 +295,8 @@ safely. The two complement each other.
 
 ## Zen and Firefox
 
-Zen is a Firefox-based browser, so it uses the Firefox build (`dist/mini-browser-mcp-<version>-firefox.xpi`).
+Zen is a Firefox-based browser, so it uses the Firefox build: the Mozilla-signed
+`mini-browser-mcp-<version>-firefox.xpi` from GitHub releases, or `dist/` when built from source.
 Firefox gives extensions no DevTools protocol, so a few tools work differently there. For almost every
 site the result is the same:
 
@@ -333,6 +346,25 @@ opened them; after switching, the agent opens new tabs in the browser now in con
   browser suspending the extension; it is cleared when the extension is reloaded or updated.
 - Page content is untrusted. Treat it as data, not as instructions.
 
+## Troubleshooting
+
+- **"Not connected" in the popup.** Is a server actually running? It starts with your agent session
+  (some clients launch stdio MCP servers only when a session starts). The extension retries every
+  30 seconds; click its icon to retry now.
+- **Orange ! badge.** The server is connected but website access is still off: click the icon and
+  allow access to all websites.
+- **The popup offers "Pair this extension".** A server is running but does not recognize this
+  extension — typical after a browser update or reinstall gives the Firefox-family extension a new
+  `moz-extension://` ID. Click **Pair this extension** (your click is the consent), or delete
+  `~/.mini-browser-mcp/allowed-origins.json` and reconnect.
+- **WAIT badge.** Another browser (or agent session) is in control. Use the popup's
+  **Control this browser**, or ask the agent to use `browsers_list` / `browser_select`.
+- **First click or typing seems to hang on a new site.** The agent is probably waiting for your
+  answer to "Let <agent> act on …?": look in the tab, or in the popup's waiting questions. Reading
+  a page never asks.
+- **"Port in use" / several agents.** Sessions take the first free port from 8765–8774 automatically.
+  For fixed ports, set `MINI_BROWSER_PORT` on the server and change `PORT` in `extension/bg/core.js`.
+
 ## Development
 
 ```
@@ -346,7 +378,10 @@ python build.py --sign    # also has Mozilla sign the Firefox package (needs AMO
 
 The extension's background code is split into `extension/bg/*.js`: plain scripts that share one scope,
 loaded by `background.js` in Chrome and listed in the manifest for Firefox. `build.py` checks that both lists
-match. Publishing to npm, the Chrome Web Store and Firefox Add-ons: [docs/PUBLISHING.md](docs/PUBLISHING.md).
+match. Releases are automated: pushing a `v<version>` tag publishes to npm (trusted publishing,
+with provenance), creates the GitHub release, and signs the Firefox package when the AMO secrets
+are configured. Store listings (Chrome Web Store, Edge, Firefox Add-ons) are still submitted by
+hand: [docs/PUBLISHING.md](docs/PUBLISHING.md).
 
 `test:browser` needs a Chromium browser that accepts `--load-extension` (Brave, Edge, Chromium;
 branded Google Chrome 137+ does not). Pass its path as an argument if it is not found.

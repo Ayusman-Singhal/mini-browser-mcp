@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Mini Browser MCP",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "Lets a local MCP server on 127.0.0.1 read and control this browser.",
   "icons": {
     "16": "icons/icon-16.png",

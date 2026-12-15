@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.1
+
+Docs and packaging cleanup; no server or extension behavior changes.
+
+Packaging
+
+- Releases are automated: pushing a `v<version>` tag runs the tests, builds both browser packages,
+  publishes to npm by trusted publishing (OIDC, with provenance — no long-lived token, no 2FA
+  bypass), creates the GitHub release with the packages attached, and signs the Firefox package
+  with Mozilla when AMO credentials are configured in CI. npm `latest` and the GitHub release now
+  move with the version again (they had been stuck at 0.5.4).
+
+README
+
+- Setup rewritten around the latest GitHub release: download the Chrome zip (Load unpacked) or the
+  signed Firefox `.xpi` (installs permanently, no `xpinstall.signatures.required` change needed);
+  building from source is now marked as the development path, with its unsigned-`.xpi` caveat.
+- New Troubleshooting section: "Not connected", the orange ! badge, the Pair this extension button,
+  WAIT standby, the site-permission question, and ports.
+
 ## 0.9.0
 
 Pairing repair, so a browser update stops bricking the connection.

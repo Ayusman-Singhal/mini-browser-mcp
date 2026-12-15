@@ -1,6 +1,8 @@
 # Publishing a release
 
-Everything here needs the maintainer's own accounts; nothing is published by the build.
+Nothing is published by building locally. A version tag (step 5) publishes to npm and GitHub
+automatically from CI; the store listings (Chrome Web Store, Edge, Firefox Add-ons) still need
+the maintainer's own accounts and hand submission.
 
 ## 1. Version and build
 
@@ -88,8 +90,7 @@ Two ways:
   it attaches the unsigned `.xpi` and says so in the log. Unlike npm there is no OIDC trusted
   publishing for AMO, so these are long-lived account credentials: anyone holding them can sign and
   upload versions, so keep them only in repo secrets (never in code or chat) and rotate them if
-  they leak. A release already published before the secrets were added keeps its unsigned asset
-  until you sign locally and replace the file on the GitHub release.
+  they leak.
 
 The add-on id is `mini-browser-mcp@ayusman-singhal.github.io` (`browser_specific_settings.gecko.id` in the
 manifest). AMO ties the listing to it: never change it after the first upload.
