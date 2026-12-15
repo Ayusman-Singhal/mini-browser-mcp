@@ -14,6 +14,30 @@ Everything here needs the maintainer's own accounts; nothing is published by the
 
 ## 2. npm (the server)
 
+Automatic on a version tag (see step 5), via `.github/workflows/release.yml`, using
+[trusted publishing](https://docs.npmjs.com/trusted-publishers) (OIDC): **no npm token, no
+GitHub secret, no 2FA bypass** — a long-lived publish token is a standing credential, so it is
+not used here. The short-lived OIDC token the workflow mints is scoped to this one workflow
+file in this one repository, and npm attaches provenance automatically.
+
+One-time setup on npmjs.com: package `mini-browser-mcp` > Settings > Trusted Publisher >
+GitHub Actions, with exactly:
+
+- Organization or user: `Ayusman-Singhal`
+- Repository: `mini-browser-mcp`
+- Workflow filename: `release.yml` (filename only, full path's directory omitted)
+- Environment name: leave blank
+- Allowed actions: allow direct `npm publish` (unless you want every CI publish staged
+  for manual approval on npmjs.com instead)
+
+All fields are case-sensitive, and npm does not validate the config when saved. A new config
+expires if the first successful publish does not happen within 2 days — configure it, then
+push the tag promptly. After the first successful publish, harden the package: Settings >
+Publishing access > "Require two-factor authentication and disallow tokens", and revoke any
+automation tokens you no longer need.
+
+Manual fallback:
+
 ```
 npm publish
 ```
@@ -64,5 +88,12 @@ manifest). AMO ties the listing to it: never change it after the first upload.
 
 ## 5. GitHub release
 
-Tag the commit (`git tag v<version> && git push origin v<version>`), then on GitHub: Releases > Draft a new
-release > pick the tag, paste the CHANGELOG entry, and attach the Chrome zip and the signed Firefox `.xpi`.
+Automatic: pushing a `v<version>` tag runs `.github/workflows/release.yml`, which runs the tests,
+builds both browser packages, publishes to npm (step 2) and creates the GitHub release with the
+Chrome zip and the (unsigned) Firefox `.xpi` attached and the CHANGELOG entry as notes. The
+workflow refuses to run when the tag and `package.json` disagree. For the signed Firefox `.xpi`,
+upload it to the release by hand afterwards (step 4, `python build.py --sign` locally).
+
+So a release is: bump both versions, move the CHANGELOG entry, commit, then
+`git tag v<version> && git push origin v<version>`. Pushing `main` alone publishes nothing: CI
+only tests and builds, and the build output in `dist/` never leaves the runner.
